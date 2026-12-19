@@ -1,0 +1,358 @@
+// Thornpack engine: items, board rules, battle simulation, opponents.
+// No DOM access here, so test/sim.js can run the same code in Node.
+(function (root) {
+'use strict';
+
+const W = 7, H = 6;               // board size in cells
+const MAX_WINS = 10, LIVES = 5;
+
+/* ---------- seeded random ---------- */
+// The state is a plain number on an object, so a run can be saved and resumed.
+function rng(seed) {
+  const r = () => {
+    r.s = (r.s + 0x6D2B79F5) | 0;
+    let t = Math.imul(r.s ^ (r.s >>> 15), 1 | r.s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  r.s = seed | 0;
+  return r;
+}
+const pick = (R, a) => a[Math.floor(R() * a.length)];
+
+/* ---------- items ----------
+ n name, c cost, r rarity (0 common, 1 rare, 2 epic, 3 combined only), s shape,
+ tags, cd cooldown in seconds, w weapon {d:[min,max], sta, ranged}, t rules text.
+ Hooks: start, act (on cooldown), hit (weapon landed), guard (reduce a hit), low (below half health),
+ aura {on: filter, go: change applied to a touching item before the battle}. */
+const weapon = o => o.d.tags.includes('weapon');
+const plant = o => o.d.tags.includes('plant');
+
+const ITEMS = {
+  // weapons
+  knife:   { n: 'Pruning knife', c: 3, r: 0, s: ['X', 'X'], tags: ['weapon', 'blade'], cd: 1.5, w: { d: [2, 4], sta: .6 }, t: 'A quick, cheap blade.' },
+  sling:   { n: 'Slingshot', c: 4, r: 0, s: ['X', 'X'], tags: ['weapon', 'ranged'], cd: 2, w: { d: [3, 5], sta: .7, ranged: 1 }, t: 'Ranged: ignores Thorns.' },
+  whip:    { n: 'Bramble whip', c: 5, r: 1, s: ['XX', 'X.'], tags: ['weapon', 'plant'], cd: 2, w: { d: [3, 5], sta: .9 }, t: 'On hit: 1 Poison.', hit: (B, S, it) => B.poison(S, 1, it) },
+  hatchet: { n: 'Hatchet', c: 6, r: 1, s: ['XX', 'X.', 'X.'], tags: ['weapon', 'blade'], cd: 2.5, w: { d: [8, 11], sta: 1.4 }, t: 'Hits hard, tires you out.' },
+  bow:     { n: 'Yew bow', c: 7, r: 1, s: ['X', 'X', 'X'], tags: ['weapon', 'ranged'], cd: 2.2, w: { d: [6, 8], sta: 1.2, ranged: 1 }, t: 'Ranged: ignores Thorns. +10% critical chance.', crit: .1 },
+  hive:    { n: 'Angry beehive', c: 8, r: 2, s: ['XX', 'XX'], tags: ['weapon', 'ranged', 'pet'], cd: 2.4, w: { d: [3, 5], sta: 0, ranged: 1 }, t: 'Costs no stamina. On hit: 1 Poison.', hit: (B, S, it) => B.poison(S, 1, it) },
+  // plants and food
+  berry:   { n: 'Blueberries', c: 2, r: 0, s: ['X'], tags: ['plant', 'food'], cd: 3.2, t: 'Heal 3.', act: (B, S, it) => B.heal(S, 3, it) },
+  garlic:  { n: 'Garlic', c: 3, r: 0, s: ['X'], tags: ['plant', 'food'], cd: 3.5, t: 'Gain 3 Block. Remove 1 Poison from you.', act: (B, S, it) => { B.block(S, 3, it); S.st.poison = Math.max(0, S.st.poison - 1); } },
+  carrot:  { n: 'Carrot', c: 3, r: 0, s: ['X', 'X'], tags: ['plant', 'food'], cd: 3.6, t: 'Gain 1 Luck and heal 1.', act: (B, S, it) => { B.buff(S, 'luck', 1, it); B.heal(S, 1, it); } },
+  banana:  { n: 'Banana', c: 3, r: 0, s: ['X.', 'XX'], tags: ['plant', 'food'], cd: 3.5, t: 'Heal 3 and restore 1 stamina.', act: (B, S, it) => { B.heal(S, 3, it); B.stam(S, 1); } },
+  sprig:   { n: 'Thorn sprig', c: 2, r: 0, s: ['X'], tags: ['plant'], t: 'Battle start: gain 2 Thorns.', start: (B, S, it) => B.buff(S, 'thorns', 2, it) },
+  clover:  { n: 'Lucky clover', c: 2, r: 0, s: ['X'], tags: ['plant'], t: 'Battle start: gain 2 Luck.', start: (B, S, it) => B.buff(S, 'luck', 2, it) },
+  cap:     { n: 'Death cap', c: 4, r: 1, s: ['X'], tags: ['plant'], cd: 3.4, t: 'Inflict 1 Poison.', act: (B, S, it) => B.poison(S, 1, it) },
+  pepper:  { n: 'Hot pepper', c: 4, r: 1, s: ['X', 'X'], tags: ['plant', 'food'], cd: 4.2, t: 'Gain 1 Might.', act: (B, S, it) => B.buff(S, 'might', 1, it) },
+  honey:   { n: 'Honey jar', c: 4, r: 1, s: ['X', 'X'], tags: ['food'], cd: 4.5, t: 'Gain 1 Regen.', act: (B, S, it) => B.buff(S, 'regen', 1, it) },
+  pumpkin: { n: 'Prize pumpkin', c: 5, r: 1, s: ['XX', 'XX'], tags: ['plant', 'food'], t: '+18 health for the battle.', start: (B, S) => { S.max += 18; S.hp += 18; } },
+  // protection
+  buckler: { n: 'Wooden buckler', c: 5, r: 0, s: ['XX', 'XX'], tags: ['armor'], t: 'Battle start: gain 6 Block. 30% chance to soften a weapon hit by 5.', start: (B, S, it) => B.block(S, 6, it), guard: (B, S, it) => B.R() < .3 ? 5 : 0 },
+  boots:   { n: 'Trail boots', c: 4, r: 0, s: ['X.', 'XX'], tags: ['armor'], t: '+1 max stamina. Stamina returns 25% faster. Battle start: gain 5 Block.', start: (B, S, it) => { B.block(S, 5, it); S.maxSta++; S.sta++; S.reg += .25; } },
+  vest:    { n: 'Bark vest', c: 7, r: 1, s: ['XX', 'XX', 'XX'], tags: ['armor'], t: 'Battle start: gain 36 Block.', start: (B, S, it) => B.block(S, 36, it) },
+  // helpers
+  stone:   { n: 'Whetstone', c: 3, r: 0, s: ['X'], tags: ['tool'], t: 'Touching weapons deal +1 damage.', aura: { on: weapon, go: o => { o.add += 1; } } },
+  mortar:  { n: 'Mortar', c: 4, r: 1, s: ['X'], tags: ['tool'], t: 'Touching plants trigger 25% faster.', aura: { on: o => plant(o) && o.d.cd, go: o => { o.spd += .25; } } },
+  purse:   { n: 'Coin purse', c: 4, r: 1, s: ['X'], tags: ['tool'], t: '+1 gold at the start of every shop.' },
+  bird:    { n: 'Hummingbird', c: 7, r: 2, s: ['XX'], tags: ['pet'], t: 'Touching items trigger 20% faster.', aura: { on: o => o.d.cd, go: o => { o.spd += .2; } } },
+  hog:     { n: 'Hedgehog', c: 7, r: 2, s: ['XX'], tags: ['pet'], cd: 3, t: 'Gain 1 Thorns and 2 Block.', act: (B, S, it) => { B.buff(S, 'thorns', 1, it); B.block(S, 2, it); } },
+  tonic:   { n: 'Red tonic', c: 4, r: 0, s: ['X'], tags: ['potion'], t: 'Once, below half health: heal 12 and remove 3 Poison.', low: (B, S, it) => { B.heal(S, 12, it); S.st.poison = Math.max(0, S.st.poison - 3); } },
+  // combined items
+  venom:   { n: 'Venom knife', c: 8, r: 3, s: ['X', 'X'], tags: ['weapon', 'blade'], cd: 1.4, w: { d: [3, 6], sta: .6 }, t: 'On hit: 1 Poison.', hit: (B, S, it) => B.poison(S, 1, it) },
+  moon:    { n: 'Moonsteel axe', c: 11, r: 3, s: ['XX', 'X.', 'X.'], tags: ['weapon', 'blade'], cd: 2.3, w: { d: [11, 15], sta: 1.5 }, t: '+10% critical chance.', crit: .1 },
+  ember:   { n: 'Ember bow', c: 13, r: 3, s: ['X', 'X', 'X'], tags: ['weapon', 'ranged'], cd: 2, w: { d: [7, 10], sta: 1.2, ranged: 1 }, t: 'Ranged: ignores Thorns. Every second hit: gain 1 Might.', hit: (B, S, it) => { if (++it.n % 2 === 0) B.buff(S, 'might', 1, it); } },
+  bramble: { n: 'Bramble shield', c: 9, r: 3, s: ['XX', 'XX'], tags: ['armor', 'plant'], t: 'Battle start: gain 12 Block and 2 Thorns. 35% chance to soften a weapon hit by 7.', start: (B, S, it) => { B.block(S, 12, it); B.buff(S, 'thorns', 2, it); }, guard: (B, S, it) => B.R() < .35 ? 7 : 0 },
+  jam:     { n: 'Blueberry jam', c: 7, r: 3, s: ['X', 'X'], tags: ['food'], cd: 3, t: 'Heal 4 and gain 1 Regen.', act: (B, S, it) => { B.heal(S, 4, it); B.buff(S, 'regen', 1, it); } },
+  // bags
+  pack:    { n: 'Forager’s pack', c: 0, r: 0, s: ['XXXX', 'XXXX', 'XXXX'], bag: '#c8743a', tags: ['bag'], t: 'Your main pack. Items only work inside a bag.' },
+  pouch:   { n: 'Side pouch', c: 3, r: 0, s: ['XX'], bag: '#d9a441', tags: ['bag'], t: 'Adds 2 spaces.' },
+  satchel: { n: 'Satchel', c: 5, r: 0, s: ['XX', 'XX'], bag: '#b65a4a', tags: ['bag'], t: 'Adds 4 spaces.' },
+  roll:    { n: 'Tool roll', c: 5, r: 1, s: ['XXX'], bag: '#5d7fa3', tags: ['bag'], t: 'Adds 3 spaces. Weapons inside trigger 10% faster.', inside: { on: weapon, go: o => { o.spd += .1; } } },
+  basket:  { n: 'Herb basket', c: 6, r: 1, s: ['XXX', '.X.'], bag: '#7d9a4a', tags: ['bag'], t: 'Adds 4 spaces. Plants inside trigger 15% faster.', inside: { on: o => plant(o) && o.d.cd, go: o => { o.spd += .15; } } },
+};
+for (const k in ITEMS) ITEMS[k].k = k;
+
+const RECIPES = [['knife', 'cap', 'venom'], ['hatchet', 'stone', 'moon'], ['bow', 'pepper', 'ember'], ['buckler', 'sprig', 'bramble'], ['berry', 'honey', 'jam']];
+const recipe = (a, b) => { const r = RECIPES.find(r => (r[0] === a && r[1] === b) || (r[0] === b && r[1] === a)); return r ? r[2] : null; };
+
+/* ---------- shapes and board ----------
+ A board is a list of pieces {id, k, r, x, y}. Bags and items share the list. */
+const shapeCache = {};
+function shape(k, r) {
+  const key = k + r;
+  if (shapeCache[key]) return shapeCache[key];
+  const s = ITEMS[k].s;
+  let w = s[0].length, h = s.length, cells = [];
+  s.forEach((row, y) => [...row].forEach((c, x) => c === 'X' && cells.push([x, y])));
+  for (let i = 0; i < r; i++) { const hh = h; cells = cells.map(([x, y]) => [hh - 1 - y, x]); [w, h] = [h, w]; }
+  return shapeCache[key] = { w, h, cells };
+}
+const isBag = p => !!ITEMS[p.k].bag;
+const cellsOf = p => shape(p.k, p.r).cells.map(([x, y]) => [x + p.x, y + p.y]);
+function layer(board, bags) {
+  const m = new Map();
+  for (const p of board) if (isBag(p) === bags) for (const [x, y] of cellsOf(p)) m.set(y * W + x, p);
+  return m;
+}
+// Can piece p sit at its own x, y, r? `hits` lists the items it would push out.
+function check(board, p) {
+  const rest = board.filter(q => q.id !== p.id), cs = cellsOf(p);
+  if (cs.some(([x, y]) => x < 0 || y < 0 || x >= W || y >= H)) return { ok: false, hits: [] };
+  const bags = layer(rest, true);
+  if (isBag(p)) return { ok: !cs.some(([x, y]) => bags.has(y * W + x)), hits: [] };
+  const items = layer(rest, false), hits = new Set();
+  for (const [x, y] of cs) { const q = items.get(y * W + x); if (q) hits.add(q); }
+  return { ok: cs.every(([x, y]) => bags.has(y * W + x)), hits: [...hits] };
+}
+// Items that sit on a bag, even partly. They travel with it.
+function riders(board, bag) {
+  const on = new Set(cellsOf(bag).map(([x, y]) => y * W + x));
+  return board.filter(p => !isBag(p) && cellsOf(p).some(([x, y]) => on.has(y * W + x)));
+}
+// Where rider q ends up when its bag moves from `old` to x, y, r. It turns with the bag.
+function carry(q, old, x, y, r) {
+  let rx = q.x - old.x, ry = q.y - old.y, qr = q.r;
+  for (let br = old.r; br !== r; br = (br + 1) % 4) {
+    [rx, ry] = [shape(old.k, br).h - ry - shape(q.k, qr).h, rx];
+    qr = (qr + 1) % 4;
+  }
+  return { ...q, x: x + rx, y: y + ry, r: qr };
+}
+// Put p on the board. Returns {ok, out}: `out` lists the pieces that no longer fit.
+function place(board, p, x, y, r) {
+  const old = board.find(q => q.id === p.id), next = { ...p, x, y, r };
+  const res = check(board, next);
+  if (!res.ok) return { ok: false, board, out: [] };
+  if (!isBag(p)) {
+    const drop = new Set(res.hits.map(q => q.id).concat(p.id));
+    return { ok: true, board: board.filter(q => !drop.has(q.id)).concat(next), out: res.hits };
+  }
+  const carried = old ? riders(board, old) : [], ids = new Set(carried.map(q => q.id).concat(p.id));
+  let b = board.filter(q => !ids.has(q.id)).concat(next);
+  const out = [];
+  for (const q of carried) {
+    const moved = carry(q, old, x, y, r), c = check(b, moved);
+    if (c.ok && !c.hits.length) b.push(moved); else out.push(q);
+  }
+  return { ok: true, board: b, out };
+}
+function remove(board, id) {
+  const p = board.find(q => q.id === id), gone = isBag(p) ? riders(board, p) : [];
+  const ids = new Set(gone.map(q => q.id).concat(id));
+  return { board: board.filter(q => !ids.has(q.id)), out: gone };
+}
+// Pairs that share an edge: [piece, piece, midpoint x, midpoint y].
+function touching(board) {
+  const m = layer(board, false), seen = new Set(), out = [];
+  for (const [c, p] of m) for (const d of [1, W]) {
+    if (d === 1 && c % W === W - 1) continue;
+    const q = m.get(c + d);
+    if (!q || q === p) continue;
+    const key = p.id < q.id ? p.id + '_' + q.id : q.id + '_' + p.id;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const x = c % W, y = Math.floor(c / W);
+    out.push([p, q, x + (d === 1 ? 1 : .5), y + (d === 1 ? .5 : 1)]);
+  }
+  return out;
+}
+// Useful links, for the markers on the board and for opponents.
+function links(board) {
+  const out = [], as = p => ({ d: ITEMS[p.k] });
+  for (const [a, b, x, y] of touching(board)) {
+    if (recipe(a.k, b.k)) { out.push({ type: 'merge', x, y, a, b }); continue; }
+    const A = ITEMS[a.k].aura, Z = ITEMS[b.k].aura;
+    if ((A && A.on(as(b))) || (Z && Z.on(as(a)))) out.push({ type: 'boost', x, y, a, b });
+  }
+  return out;
+}
+// Combine touching recipe pairs. Runs after each battle.
+function merge(board) {
+  const made = [];
+  for (;;) {
+    const l = links(board).find(l => l.type === 'merge');
+    if (!l) return { board, made };
+    const to = recipe(l.a.k, l.b.k), main = ITEMS[l.a.k].s.join() === ITEMS[to].s.join() ? l.a : l.b, other = main === l.a ? l.b : l.a;
+    board = board.filter(p => p.id !== other.id).map(p => p.id === main.id ? { ...p, k: to } : p);
+    made.push(to);
+  }
+}
+
+/* ---------- economy ---------- */
+const maxHp = round => 30 + (round - 1) * 11;
+const income = round => round === 1 ? 10 : 8 + Math.min(4, Math.floor(round / 3));
+const sellPrice = k => Math.floor(ITEMS[k].c / 2);
+const rerollCost = n => n < 4 ? 1 : 2;
+const pool = (bag, r) => Object.keys(ITEMS).filter(k => k !== 'pack' && !!ITEMS[k].bag === bag && ITEMS[k].r === r);
+const POOL = { i: [pool(false, 0), pool(false, 1), pool(false, 2)], b: [pool(true, 0), pool(true, 1)] };
+function rollShop(R, round) {
+  const epic = Math.min(.16, Math.max(0, (round - 2) * .025)), rare = Math.min(.45, .14 + round * .04);
+  return Array.from({ length: 5 }, () => {
+    const u = R(), bag = R() < .17;
+    const k = bag ? pick(R, POOL.b[u < rare ? 1 : 0]) : pick(R, POOL.i[u < epic ? 2 : u < epic + rare ? 1 : 0]);
+    const sale = R() < .1;
+    return { k, r: 0, price: sale ? Math.ceil(ITEMS[k].c / 2) : ITEMS[k].c, sale };
+  });
+}
+const starter = () => [{ id: 1, k: 'pack', r: 0, x: 1, y: 2 }, { id: 2, k: 'knife', r: 0, x: 2, y: 2 }, { id: 3, k: 'berry', r: 0, x: 3, y: 2 }];
+
+/* ---------- battle ----------
+ Call step() until done. Each step advances DT seconds and returns the events to show. */
+const DT = .05, FATIGUE = 20;
+function battle(a, b, seed) {
+  const R = rng(seed);
+  let ev = [];
+  const side = (o, i) => {
+    const S = { i, hp: o.hp, max: o.hp, blk: 0, sta: 5, maxSta: 5, reg: 1, st: { might: 0, luck: 0, thorns: 0, regen: 0, poison: 0 }, its: [], sum: {} };
+    const by = {};
+    S.its = o.board.filter(p => !isBag(p)).map(p => by[p.id] = { id: p.id, k: p.k, d: ITEMS[p.k], p: 0, add: 0, spd: 1, n: 0, used: false });
+    for (const [p, q] of touching(o.board)) for (const [m, t] of [[by[p.id], by[q.id]], [by[q.id], by[p.id]]]) if (m.d.aura && m.d.aura.on(t)) m.d.aura.go(t);
+    for (const g of o.board) if (isBag(g) && ITEMS[g.k].inside) for (const p of riders(o.board, g)) if (ITEMS[g.k].inside.on(by[p.id])) ITEMS[g.k].inside.go(by[p.id]);
+    return S;
+  };
+  const B = { R, t: 0, done: false, winner: null, sides: [side(a, 0), side(b, 1)] };
+  const foe = S => B.sides[1 - S.i];
+  const tally = (S, key, kind, n) => { const e = S.sum[key] || (S.sum[key] = { dmg: 0, heal: 0, block: 0 }); e[kind] += n; };
+  const lose = (S, n) => {
+    S.hp -= n;
+    if (S.hp > 0 && S.hp < S.max / 2) for (const it of S.its) if (it.d.low && !it.used) { it.used = true; ev.push({ e: 'act', s: S.i, id: it.id }); it.d.low(B, S, it); }
+  };
+  B.heal = (S, n, it) => { const h = Math.min(n, S.max - S.hp); if (h > 0) { S.hp += h; ev.push({ e: 'heal', s: S.i, n: h }); tally(S, it ? it.k : 'regen', 'heal', h); } };
+  B.block = (S, n, it) => { S.blk += n; ev.push({ e: 'block', s: S.i, n }); tally(S, it.k, 'block', n); };
+  B.buff = (S, st, n) => { S.st[st] += n; ev.push({ e: 'buff', s: S.i, st, n }); };
+  B.poison = (S, n) => { foe(S).st.poison += n; ev.push({ e: 'buff', s: 1 - S.i, st: 'poison', n }); };
+  B.stam = (S, n) => { S.sta = Math.min(S.maxSta, S.sta + n); };
+  function strike(S, it) {
+    const F = foe(S), w = it.d.w;
+    let n = w.d[0] + Math.floor(R() * (w.d[1] - w.d[0] + 1)) + it.add + S.st.might;
+    const crit = R() < S.st.luck * .04 + (it.d.crit || 0);
+    if (crit) n *= 2;
+    for (const g of F.its) if (g.d.guard) { const cut = g.d.guard(B, F, g); if (cut) { n = Math.max(1, n - cut); ev.push({ e: 'act', s: F.i, id: g.id }); } }
+    const soak = Math.min(F.blk, n);
+    F.blk -= soak;
+    ev.push({ e: 'hit', s: F.i, n: n - soak, soak, crit, ranged: !!w.ranged });
+    tally(S, it.k, 'dmg', n);
+    if (n > soak) lose(F, n - soak);
+    if (it.d.hit) it.d.hit(B, S, it);
+    if (!w.ranged && F.st.thorns && F.hp > 0) {
+      const th = Math.min(F.st.thorns, n), s2 = Math.min(S.blk, th);
+      S.blk -= s2;
+      ev.push({ e: 'thorn', s: S.i, n: th });
+      tally(F, 'thorns', 'dmg', th);
+      if (th > s2) lose(S, th - s2);
+    }
+  }
+  let tick = 0, tired = 0;
+  for (const S of B.sides) for (const it of S.its) if (it.d.start) it.d.start(B, S, it);
+  B.step = () => {
+    if (B.done) return [];
+    tick++; B.t = tick * DT;
+    for (const S of tick % 2 ? B.sides : [B.sides[1], B.sides[0]]) {
+      S.sta = Math.min(S.maxSta, S.sta + S.reg * DT);
+      for (const it of S.its) {
+        if (!it.d.cd) continue;
+        it.p = Math.min(it.d.cd, it.p + DT * it.spd);
+        if (it.p < it.d.cd - 1e-9) continue;
+        if (it.d.w) { if (S.sta < it.d.w.sta) continue; S.sta -= it.d.w.sta; }
+        it.p = 0;
+        ev.push({ e: 'act', s: S.i, id: it.id, weapon: !!it.d.w });
+        if (it.d.w) strike(S, it); else it.d.act(B, S, it);
+        if (B.sides.some(s => s.hp <= 0)) break;
+      }
+      if (B.sides.some(s => s.hp <= 0)) break;
+    }
+    if (tick % 40 === 0) for (const S of B.sides) {          // every 2 seconds
+      if (S.st.poison) { ev.push({ e: 'poison', s: S.i, n: S.st.poison }); tally(foe(S), 'poison', 'dmg', S.st.poison); lose(S, S.st.poison); }
+      if (S.st.regen && S.hp > 0) B.heal(S, S.st.regen, null);
+    }
+    if (B.t >= FATIGUE && tick % 20 === 0) {                 // every second, so no battle can stall
+      tired++;
+      for (const S of B.sides) { ev.push({ e: 'tired', s: S.i, n: tired }); lose(S, tired); }
+    }
+    const [p, q] = B.sides;
+    if (p.hp <= 0 || q.hp <= 0) { B.done = true; B.winner = p.hp >= q.hp ? 0 : 1; p.hp = Math.max(0, p.hp); q.hp = Math.max(0, q.hp); }
+    const out = ev; ev = [];
+    return out;
+  };
+  return B;
+}
+
+/* ---------- opponents ----------
+ Opponents shop with the same rules as the player, so they scale without hand-made enemies. */
+const STYLES = [
+  { n: 'Blade', like: { blade: 2, armor: 1.2, tool: 1.3 }, love: ['stone', 'boots', 'banana', 'pepper'] },
+  { n: 'Poison', like: { plant: 1.3 }, love: ['cap', 'whip', 'hive', 'mortar', 'knife', 'garlic'] },
+  { n: 'Thorn', like: { armor: 2 }, love: ['sprig', 'buckler', 'hog', 'vest', 'garlic', 'honey'] },
+  { n: 'Archer', like: { ranged: 2.2 }, love: ['carrot', 'clover', 'bow', 'pepper', 'stone'] },
+  { n: 'Feast', like: { food: 1.7 }, love: ['honey', 'berry', 'pepper', 'bird', 'mortar'] },
+];
+function bestSpot(board, p) {
+  let best = null;
+  const rots = ITEMS[p.k].s.length === ITEMS[p.k].s[0].length && !ITEMS[p.k].s.join('').includes('.') ? 1 : 4;
+  const bagMap = layer(board, true), itemMap = layer(board, false), base = links(board).length;
+  for (let r = 0; r < rots; r++) for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const q = { ...p, x, y, r }, c = check(board, q);
+    if (!c.ok || c.hits.length) continue;
+    let v = 0;
+    const near = isBag(p) ? bagMap : itemMap;
+    for (const [cx, cy] of cellsOf(q)) for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = cx + dx, ny = cy + dy, at = ny * W + nx;
+      if (nx < 0 || ny < 0 || nx >= W || ny >= H) { if (!isBag(p)) v += .2; continue; }
+      if (near.has(at)) v += isBag(p) ? 1 : .2; else if (!isBag(p) && !bagMap.has(at)) v += .2;
+    }
+    if (isBag(p) && !v) continue;
+    if (!isBag(p)) v += (links(board.concat(q)).length - base) * 4;
+    if (!best || v > best.v) best = { v, p: q };
+  }
+  return best;
+}
+function opponent(seed, round, budget) {
+  const R = rng(seed), style = pick(R, STYLES);
+  const power = budget || Math.min(1.04, .62 + round * .04);
+  let board = starter(), gold = 0, id = 10;
+  for (let rd = 1; rd <= round; rd++) {
+    if (rd > 1) board = merge(board).board;
+    gold += income(rd) * power + board.filter(p => p.k === 'purse').length;
+    let shop = rollShop(R, rd), rolls = 0, sold = 0;
+    for (let guard = 0; guard < 40; guard++) {
+      const free = layer(board, true).size - layer(board, false).size;
+      const tired = board.reduce((s, p) => { const d = ITEMS[p.k]; return s + (d.w ? d.w.sta / d.cd : 0); }, 0);
+      const arms = board.filter(p => ITEMS[p.k].w).length;
+      let best = null, cramped = false;
+      const want = [];
+      for (const e of shop) {
+        if (e.gone || e.price > gold) continue;
+        const d = ITEMS[e.k];
+        let v = d.c / 4 + .5;
+        if (d.bag) v = free < 3 ? 4 : free < 6 ? 1.8 : .3;
+        else {
+          for (const t of d.tags) v *= style.like[t] || 1;
+          if (style.love.includes(e.k)) v *= 1.8;
+          if (d.w) v *= arms < 2 ? 2.2 : tired > 1.15 ? .25 : 1;
+          if (board.some(p => recipe(p.k, e.k))) v *= 1.8;
+        }
+        if (e.sale) v *= 1.4;
+        v *= .7 + R() * .6;
+        if (v < 1) continue;
+        want.push({ v, e });
+      }
+      for (const { e } of want.sort((p, q) => q.v - p.v)) {   // the search for a spot is slow, so try favourites first
+        const spot = bestSpot(board, { id, k: e.k, r: 0 });
+        if (spot) { best = { e, p: spot.p }; break; }
+        if (!ITEMS[e.k].bag) cramped = true;
+      }
+      if (best) { board = board.concat(best.p); gold -= best.e.price; best.e.gone = true; id++; continue; }
+      if (cramped && sold < 2 && gold >= 6) {
+        const weak = board.filter(p => !isBag(p) && ITEMS[p.k].r < 2).sort((p, q) => ITEMS[p.k].c - ITEMS[q.k].c)[0];
+        if (weak) { board = board.filter(p => p !== weak); gold += sellPrice(weak.k); sold++; continue; }
+      }
+      if (gold >= 4 && rolls < 6) { gold -= rerollCost(rolls++); shop = rollShop(R, rd); continue; }
+      break;
+    }
+  }
+  return { board, style: style.n, hp: maxHp(round), look: Math.floor(R() * 3), hue: Math.floor(R() * 4), name: pick(R, ['Bristle', 'Old Moss', 'Nettle', 'Pip', 'Sorrel', 'Burdock', 'Tansy', 'Quill', 'Fennel', 'Madder']) };
+}
+
+root.Engine = { W, H, MAX_WINS, LIVES, DT, FATIGUE, ITEMS, RECIPES, rng, shape, isBag, cellsOf, layer, check, place, remove, riders, carry, links, merge, recipe, maxHp, income, sellPrice, rerollCost, rollShop, starter, battle, opponent, bestSpot };
+})(typeof module !== 'undefined' ? module.exports : window);

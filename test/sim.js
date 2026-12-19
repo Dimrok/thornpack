@@ -1,0 +1,66 @@
+// Rule checks and balance report. Run: node test/sim.js
+const assert = require('assert');
+const { Engine: E } = require('../engine.js');
+const run = (a, b, seed) => { const B = E.battle(a, b, seed); let n = 0; while (!B.done) { B.step(); assert(++n < 5000, 'battle never ends'); } return B; };
+
+// --- rules ---
+{
+  const b0 = E.starter();
+  let r = E.place(b0, { id: 9, k: 'stone', r: 0 }, 0, 0, 0);
+  assert(!r.ok, 'items need a bag');
+  r = E.place(b0, { id: 9, k: 'stone', r: 0 }, 2, 2, 0);
+  assert(r.ok && r.out[0].k === 'knife', 'a drop on an item pushes it out');
+  r = E.place(b0, b0[0], 3, 3, 0);
+  assert(r.ok && !r.out.length && r.board.find(p => p.id === 2).x === 4 && r.board.find(p => p.id === 2).y === 3, 'a bag carries its items');
+  r = E.place(b0, b0[0], 4, 3, 0);
+  assert(!r.ok, 'a bag cannot leave the board');
+  r = E.place(b0, b0[0], 1, 1, 1);
+  assert(r.ok && !r.out.length && r.board.find(p => p.id === 2).r === 1 && r.board.find(p => p.id === 2).x === 2 && r.board.find(p => p.id === 2).y === 2, 'items turn with their bag');
+  let spun = b0; for (let i = 1; i <= 4; i++) spun = E.place(spun, spun.find(p => p.id === 1), 1, 1, i % 4).board;
+  assert.deepStrictEqual(spun.filter(p => p.id > 1).map(p => [p.k, p.x, p.y, p.r]), [['knife', 2, 1, 0], ['berry', 3, 1, 0]], 'four turns change nothing');
+  r = E.remove(b0, 1);
+  assert(r.board.length === 0 && r.out.length === 2, 'removing a bag returns its items');
+  const m = E.merge(b0.concat({ id: 8, k: 'cap', r: 0, x: 1, y: 2 }));
+  assert.deepStrictEqual(m.made, ['venom']); assert(m.board.length === 3);
+  assert.deepStrictEqual(E.shape('hatchet', 1).cells.map(String).sort(), ['0,0', '1,0', '2,0', '2,1'], 'clockwise rotation');
+  const A = { board: b0, hp: 30 }, o = E.opponent(5, 6);
+  assert.deepStrictEqual(E.opponent(5, 6), o, 'opponents are deterministic');
+  const x = run(A, o, 7), y = run(A, o, 7);
+  assert(x.t === y.t && x.winner === y.winner && x.sides[1].hp === y.sides[1].hp, 'battles are deterministic');
+  const peace = [b0[0]]; const p = run({ board: peace, hp: 300 }, { board: peace, hp: 300 }, 1);
+  assert(p.t < 60, 'fatigue ends a battle without weapons');
+  for (let s = 0; s < 200; s++) { const { board } = E.opponent(s, 1 + s % 14); for (const p of board) { const c = E.check(board, p); assert(c.ok && !c.hits.length, 'opponent board is legal'); } }
+  const t0 = Date.now(); for (let s = 0; s < 20; s++) E.opponent(s, 14);
+  console.log('slowest opponent, average build time:', (Date.now() - t0) / 20, 'ms');
+  console.log('rules: ok');
+}
+
+// --- balance: equal budgets, so a win rate far from 50% marks a strong or weak item ---
+const items = {}, styles = {}, time = {};
+for (let round = 1; round <= 13; round += 2) {
+  let T = 0, N = 250, tired = 0;
+  for (let i = 0; i < N; i++) {
+    const a = E.opponent(i * 31 + round * 7919, round, 1), b = E.opponent(i * 57 + round * 104729 + 1, round, 1), B = run(a, b, i);
+    T += B.t; if (B.t > E.FATIGUE) tired++;
+    [a, b].forEach((o, s) => {
+      const w = B.winner === s ? 1 : 0, st = styles[o.style] || (styles[o.style] = [0, 0]); st[0] += w; st[1]++;
+      for (const k of new Set(o.board.map(p => p.k))) { const e = items[k] || (items[k] = [0, 0]); e[0] += w; e[1]++; }
+    });
+  }
+  time[round] = `${(T / N).toFixed(1)}s, fatigue ${(100 * tired / N).toFixed(0)}%`;
+}
+const pct = o => Object.entries(o).map(([k, [w, n]]) => [k, Math.round(100 * w / n), n]).sort((a, b) => b[1] - a[1]).map(e => `${e[0]} ${e[1]}% (${e[2]})`).join('\n  ');
+console.log('battle length by round', time);
+console.log('styles\n  ' + pct(styles));
+console.log('items\n  ' + pct(items));
+
+// --- difficulty: the share of full runs won by shoppers of a given budget ---
+for (const skill of [.85, 1, 1.15, 1.3]) {
+  let won = 0, wins = 0; const N = 60;
+  for (let i = 0; i < N; i++) {
+    let w = 0, l = 0, r = 1;
+    while (w < E.MAX_WINS && l < E.LIVES) { run(E.opponent(i * 13 + 5, r, skill), E.opponent(i * 1009 + r * 31 + 3, r), i * 99 + r).winner === 0 ? w++ : l++; r++; }
+    wins += w; if (w === E.MAX_WINS) won++;
+  }
+  console.log(`budget x${skill}: ${Math.round(100 * won / N)}% of runs won, ${(wins / N).toFixed(1)} wins on average`);
+}
