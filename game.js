@@ -90,6 +90,7 @@ const help = () => veil(`<h2>How to play</h2><ol>
   <li><b>Connect:</b> a gold star marks two items that help each other. A red plus marks two items that combine after the battle.</li>
   <li><b>Sell:</b> drag an item down onto the shop for half its price.</li>
   <li><b>Fight:</b> items act on their own. Weapons use stamina, so too many will slow you down.</li>
+  <li><b>Chill:</b> each stack slows all items of that fighter by ${Math.round(E.CHILL * 100)}%.</li>
   <li><b>Win:</b> reach ${E.MAX_WINS} wins before you lose ${E.LIVES} hearts.</li></ol><p>While dragging, tap with a second finger to rotate. On a keyboard, press R.</p><div class="acts"><button class="go" data-do="close">Got it</button></div>`);
 const menu = () => veil(`<h2>Paused</h2><div class="acts"><button class="go" data-do="close">Back to the game</button><button data-do="help">How to play</button><button data-do="sound">Sound: ${pref.sound ? 'on' : 'off'}</button><button data-do="title">Title screen</button></div><p>Your run is saved on this device.</p>`);
 
@@ -130,7 +131,7 @@ function find(src) {
 function describe(k) {
   const d = ITEMS[k], st = [];
   if (d.w) st.push(`${d.w.d[0]} to ${d.w.d[1]} damage`);
-  if (d.cd) st.push(`every ${d.cd}s`);
+  if (d.cd) st.push(`${d.once ? 'after' : 'every'} ${d.cd}s`);
   if (d.w && d.w.sta) st.push(`${d.w.sta} stamina`);
   const mix = E.RECIPES.filter(r => r[0] === k || r[1] === k).map(r => `Place next to ${ITEMS[r[0] === k ? r[1] : r[0]].n} to make ${ITEMS[r[2]].n} after the battle.`);
   const tags = d.tags.filter(t => t !== 'ranged');

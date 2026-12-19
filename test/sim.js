@@ -32,6 +32,24 @@ const run = (a, b, seed) => { const B = E.battle(a, b, seed); let n = 0; while (
   for (let s = 0; s < 200; s++) { const { board } = E.opponent(s, 1 + s % 14); for (const p of board) { const c = E.check(board, p); assert(c.ok && !c.hits.length, 'opponent board is legal'); } }
   const t0 = Date.now(); for (let s = 0; s < 20; s++) E.opponent(s, 14);
   console.log('slowest opponent, average build time:', (Date.now() - t0) / 20, 'ms');
+  // Newer effects, each in a bag of its own against a harmless foe.
+  const kit = (...ks) => ({ hp: 60, board: [{ id: 1, k: 'pack', r: 0, x: 0, y: 0 }, { id: 2, k: 'pack', r: 0, x: 0, y: 3 }].concat(ks.map((q, i) => ({ id: 10 + i, k: q[0], x: q[1], y: q[2], r: 0 }))) });
+  const until = (a, b, sec) => { const B = E.battle(a, b, 3); while (!B.done && B.t < sec) B.step(); return B; };
+  const bare = kit();
+  assert(until(kit(['mint', 0, 0]), bare, 10).sides[1].st.chill === 2, 'chill lands');
+  const slow = until(kit(['mint', 0, 0], ['mint', 1, 0], ['mint', 2, 0], ['mint', 3, 0]), kit(['berry', 0, 0]), 19).sides;
+  assert(slow[1].st.chill === E.MAX_CHILL, 'chill has a cap');
+  assert(until(kit(['puff', 0, 0]), bare, 19).sides[1].hp === 51, 'a single-use item acts one time');
+  assert(until(kit(['pan', 0, 0], ['berry', 2, 0], ['garlic', 2, 1]), bare, .1).sides[0].its[0].add === 2, 'the pan counts touching food');
+  assert(until(kit(['lantern', 0, 0], ['knife', 1, 0]), bare, .1).sides[0].its[1].crit === .15, 'the lantern lights a weapon');
+  const th = until(kit(['magpie', 0, 0]), kit(['sprig', 0, 0]), 4).sides;
+  assert(th[0].st.thorns === 1 && th[1].st.thorns === 1, 'the magpie steals');
+  const dry = until(kit(['hatchet', 0, 0], ['hatchet', 2, 0], ['hatchet', 0, 3], ['hatchet', 2, 3], ['water', 3, 2]), { ...bare, hp: 900 }, 15).sides[0];
+  assert(dry.its[4].used, 'spring water answers low stamina');
+  const belt = kit(); belt.board.push({ id: 9, k: 'belt', r: 1, x: 5, y: 0 });
+  assert(until(belt, bare, .1).sides[0].maxSta === 6, 'the belt adds stamina');
+  for (const k in E.ITEMS) { const d = E.ITEMS[k]; assert(d.n && d.t && d.tags.length && d.c >= 0 && (d.bag || d.r === 3 || d.c), k); for (const [a, b, to] of E.RECIPES) assert(E.ITEMS[a] && E.ITEMS[b] && E.ITEMS[to].r === 3 && [a, b].some(q => E.ITEMS[q].s.join() === E.ITEMS[to].s.join()), 'recipe ' + to); }
+  assert(new Set(E.RECIPES.map(r => r.slice(0, 2).sort().join())).size === E.RECIPES.length, 'each pair makes one item');
   console.log('rules: ok');
 }
 
