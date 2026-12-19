@@ -48,7 +48,9 @@ const run = (a, b, seed) => { const B = E.battle(a, b, seed); let n = 0; while (
   assert(dry.its[4].used, 'spring water answers low stamina');
   const belt = kit(); belt.board.push({ id: 9, k: 'belt', r: 1, x: 5, y: 0 });
   assert(until(belt, bare, .1).sides[0].maxSta === 6, 'the belt adds stamina');
-  for (const k in E.ITEMS) { const d = E.ITEMS[k]; assert(d.n && d.t && d.tags.length && d.c >= 0 && (d.bag || d.r === 3 || d.c), k); for (const [a, b, to] of E.RECIPES) assert(E.ITEMS[a] && E.ITEMS[b] && E.ITEMS[to].r === 3 && [a, b].some(q => E.ITEMS[q].s.join() === E.ITEMS[to].s.join()), 'recipe ' + to); }
+  for (const k in E.ITEMS) { const d = E.ITEMS[k]; assert(d.n && d.tags.length && d.c >= 0 && (d.bag || d.r === 3 || d.c), k); for (const [a, b, to] of E.RECIPES) assert(E.ITEMS[a] && E.ITEMS[b] && E.ITEMS[to].r === 3 && [a, b].some(q => E.ITEMS[q].s.join() === E.ITEMS[to].s.join()), 'recipe ' + to); }
+  // Every effect has a line on the card, and every line has an effect.
+  for (const k in E.ITEMS) { const d = E.ITEMS[k]; for (const [hook, line] of [['start', 'start'], ['act', 'act'], ['hit', 'hit'], ['guard', 'guard'], ['low', 'low'], ['thirst', 'thirst'], ['ward', 'ward'], ['aura', 'touch'], ['inside', 'inside']]) assert(!d[hook] === !d.t[line], `${k}: ${hook} and its text`); }
   assert(new Set(E.RECIPES.map(r => r.slice(0, 2).sort().join())).size === E.RECIPES.length, 'each pair makes one item');
   console.log('rules: ok');
 }

@@ -128,14 +128,29 @@ function find(src) {
   if (src.from === 'm') { const e = S.shop[src.i]; return e && !e.gone ? { id: -1, k: e.k, r: e.r, price: e.price } : null; }
   return (src.from === 'b' ? S.board : S.stash).find(p => p.id === src.id) || null;
 }
-function describe(k) {
-  const d = ITEMS[k], st = [];
-  if (d.w) st.push(`${d.w.d[0]} to ${d.w.d[1]} damage`);
-  if (d.cd) st.push(`${d.once ? 'after' : 'every'} ${d.cd}s`);
-  if (d.w && d.w.sta) st.push(`${d.w.sta} stamina`);
-  const mix = E.RECIPES.filter(r => r[0] === k || r[1] === k).map(r => `Place next to ${ITEMS[r[0] === k ? r[1] : r[0]].n} to make ${ITEMS[r[2]].n} after the battle.`);
-  const tags = d.tags.filter(t => t !== 'ranged');
-  return `<p>${RARITY[d.r]} ${tags.join(', ')}</p>${st.length ? `<p class="stats">${st.join(', ')}</p>` : ''}</div></header><p>${d.t}</p>${mix.map(m => `<p class="mix">${m}</p>`).join('')}`;
+// One row per trigger: [css class, label, text]. Labels match the hooks in engine.js.
+const WHEN = { start: 'Start of combat', hit: 'On hit', guard: 'A weapon hits you', ward: 'Always', low: 'Below half health, once', thirst: 'Out of stamina, once', always: 'Always' };
+function effects(k) {
+  const d = ITEMS[k], out = [], clock = d.cd && (d.once ? `After ${d.cd}s, once` : `Every ${d.cd}s`);
+  const row = (key, cls, label) => { const v = d.t[key]; if (v) out.push(Array.isArray(v) ? [cls, ...v] : [cls, label || WHEN[key], v]); };
+  row('start', 'start');
+  if (d.w) out.push(['every', clock, `Deal ${d.w.d[0]} to ${d.w.d[1]} damage<br>${d.w.sta ? `Costs ${d.w.sta} stamina` : 'Costs no stamina'}`]);
+  row('act', 'every', clock);
+  row('hit', 'hit'); row('touch', 'touch'); row('inside', 'touch'); row('guard', 'hit'); row('low', 'once'); row('thirst', 'once'); row('ward', '');
+  if (d.w && d.w.ranged) out.push(['', 'Ranged', 'Ignores Thorns']);
+  if (d.crit) out.push(['', 'Always', `+${Math.round(d.crit * 100)}% critical chance`]);
+  row('always', '');
+  return out;
+}
+const WORD = { Block: 'block', Might: 'might', Luck: 'luck', Thorns: 'thorns', Regen: 'regen', Poison: 'poison', Chill: 'chill', stamina: 'bolt', gold: 'coin' };
+// Bold numbers, and an icon with each status word. The number stays on the same line as its word.
+const rich = s => s.replace(/([+]?\d[\d.]*(?:%| to \d+)?)?( ?)\b(Block|Might|Luck|Thorns|Regen|Poison|Chill|stamina|gold)?\b/g, (all, n, gap, w) => !n && !w ? all : w ? `${n ? '' : gap}<span class="kw">${ICON[WORD[w]]}${n ? `<b>${n}</b> ` : ''}${w}</span>` : `<b>${n}</b>${gap}`);
+// The item card, shared by the shop sheet and the battle view.
+function itemCard(k, r, acts, grab = '') {
+  const d = ITEMS[k], mix = E.RECIPES.filter(q => q[0] === k || q[1] === k);
+  return `<header><div class="pic r${d.r}" ${grab}>${fitArt(k, r, 72, 72, 28)}</div><div><h2>${d.n}</h2><p class="kind">${RARITY[d.r]} ${d.tags.filter(t => t !== 'ranged').join(', ')}</p></div></header>
+    <dl class="fx">${effects(k).map(([cls, label, text]) => `<div class="${cls}"><dt>${label}</dt><dd>${rich(text)}</dd></div>`).join('')}
+    ${mix.map(q => `<div class="mix"><dt>After combat</dt><dd>Combines with a touching <b>${ITEMS[q[0] === k ? q[1] : q[0]].n}</b> into <b>${ITEMS[q[2]].n}</b></dd></div>`).join('')}</dl><div class="acts">${acts}</div>`;
 }
 function sheetHtml() {
   const p = find(sel);
@@ -144,7 +159,7 @@ function sheetHtml() {
   const acts = [`<button data-do="turn">${ICON.turn} Rotate</button>`];
   if (sel.from === 'm') acts.push(`<button class="go" data-do="buy">Buy to stash ${ICON.coin} ${p.price}</button>`);
   else if (!main) { if (sel.from === 'b') acts.push('<button data-do="stow">Stash</button>'); acts.push(`<button data-do="sell">Sell ${ICON.coin} ${E.sellPrice(p.k)}</button>`); }
-  return `<section class="sheet"><button class="x" data-do="unsel" aria-label="Close">×</button><header><div class="pic" data-g="${g}">${fitArt(p.k, p.r, 84, 84, 30)}</div><div><h2>${ITEMS[p.k].n}</h2>${describe(p.k)}<div class="acts">${acts.join('')}</div></section>`;
+  return `<section class="sheet"><button class="x" data-do="unsel" aria-label="Close">×</button>${itemCard(p.k, p.r, acts.join(''), `data-g="${g}"`)}</section>`;
 }
 const select = src => { sel = src; showShop(); };
 
@@ -411,7 +426,7 @@ app.addEventListener('click', ev => {
   if (peek && fight) {
     if (!fight.paused) DO.pause();
     const k = peek.dataset.peek;
-    veil(`<header style="display:flex;gap:12px"><div class="pic" style="position:relative;flex:none;width:84px;height:84px;border-radius:12px;background:#f0cf98">${fitArt(k, 0, 84, 84, 30)}</div><div><h2 style="font-size:22px">${ITEMS[k].n}</h2>${describe(k)}<div class="acts"><button class="go" data-do="unpeek">Back to the battle</button></div>`);
+    veil(itemCard(k, 0, '<button class="go" data-do="unpeek">Back to the battle</button>'));
   }
 });
 DO.unpeek = () => { DO.close(); if (fight && fight.paused) DO.pause(); };
