@@ -88,6 +88,7 @@ const help = () => veil(`<h2>How to play</h2><ol>
   <li><b>Buy:</b> drag an item from the shop into your bag. Items only work inside a bag.</li>
   <li><b>Inspect:</b> tap an item to read it. Tap it again to rotate it.</li>
   <li><b>Connect:</b> a gold star marks two items that help each other. A red plus marks two items that combine after the battle.</li>
+  <li><b>Combine:</b> tap ${ICON.mix} on an item to see what it can become.</li>
   <li><b>Sell:</b> drag an item down onto the shop for half its price.</li>
   <li><b>Fight:</b> items act on their own. Weapons use stamina, so too many will slow you down.</li>
   <li><b>Chill:</b> each stack slows all items of that fighter by ${Math.round(E.CHILL * 100)}%.</li>
@@ -145,12 +146,33 @@ function effects(k) {
 const WORD = { Block: 'block', Might: 'might', Luck: 'luck', Thorns: 'thorns', Regen: 'regen', Poison: 'poison', Chill: 'chill', stamina: 'bolt', gold: 'coin' };
 // Bold numbers, and an icon with each status word. The number stays on the same line as its word.
 const rich = s => s.replace(/([+]?\d[\d.]*(?:%| to \d+)?)?( ?)\b(Block|Might|Luck|Thorns|Regen|Poison|Chill|stamina|gold)?\b/g, (all, n, gap, w) => !n && !w ? all : w ? `${n ? '' : gap}<span class="kw">${ICON[WORD[w]]}${n ? `<b>${n}</b> ` : ''}${w}</span>` : `<b>${n}</b>${gap}`);
+const fxRows = k => `<dl class="fx">${effects(k).map(([cls, label, text]) => `<div class="${cls}"><dt>${label}</dt><dd>${rich(text)}</dd></div>`).join('')}</dl>`;
+// Every combination this item takes part in, with the item itself first. A combined item shows how it is made.
+const mixes = k => E.RECIPES.filter(q => q.includes(k)).map(q => q[1] === k ? [q[1], q[0], q[2]] : q);
+// All pages share one grid cell, so the arrows stay in place while you browse.
+function mixPages(k) {
+  const all = mixes(k), pic = q => `<figure><div class="pic r${ITEMS[q].r}">${fitArt(q, 0, 72, 60, 26)}</div><figcaption>${ITEMS[q].n}</figcaption></figure>`;
+  return `<div class="pager">${all.length > 1 ? `<button data-do="mixPrev" aria-label="Previous combination">${ICON.left}</button>` : ''}<b aria-live="polite">${mixTitle(k, 0)}</b>${all.length > 1 ? `<button data-do="mixNext" aria-label="Next combination">${ICON.right}</button>` : ''}</div>
+    <div class="pages">${all.map(([a, b, to], i) => `<div class="page${i ? '' : ' on'}"><div class="sum">${pic(a)}<i>+</i>${pic(b)}<i>=</i>${pic(to)}</div>${to === k ? '' : fxRows(to)}</div>`).join('')}</div>
+    <p class="kind">Side by side, they combine after combat.</p>`;
+}
+const mixTitle = (k, i) => { const all = mixes(k); return all[0][2] === k ? 'Made from' : all.length > 1 ? `Combination ${i + 1} of ${all.length}` : 'Combination'; };
 // The item card, shared by the shop sheet and the battle view.
 function itemCard(k, r, acts, grab = '') {
-  const d = ITEMS[k], mix = E.RECIPES.filter(q => q[0] === k || q[1] === k);
-  return `<header><div class="pic r${d.r}" ${grab}>${fitArt(k, r, 72, 72, 28)}</div><div><h2>${d.n}</h2><p class="kind">${RARITY[d.r]} ${d.tags.filter(t => t !== 'ranged').join(', ')}</p></div></header>
-    <dl class="fx">${effects(k).map(([cls, label, text]) => `<div class="${cls}"><dt>${label}</dt><dd>${rich(text)}</dd></div>`).join('')}
-    ${mix.map(q => `<div class="mix"><dt>After combat</dt><dd>Combines with a touching <b>${ITEMS[q[0] === k ? q[1] : q[0]].n}</b> into <b>${ITEMS[q[2]].n}</b></dd></div>`).join('')}</dl><div class="acts">${acts}</div>`;
+  const d = ITEMS[k], n = mixes(k).length;
+  return `<header><div class="pic r${d.r}" ${grab}>${fitArt(k, r, 72, 72, 28)}</div><div class="name"><h2>${d.n}</h2><p class="kind">${RARITY[d.r]} ${d.tags.filter(t => t !== 'ranged').join(', ')}</p></div>
+    ${n ? `<button class="mixer" data-do="mix" aria-pressed="false" aria-label="Combinations: ${n}">${ICON.mix}${n > 1 ? `<em>${n}</em>` : ''}</button>` : ''}</header>
+    <div class="info">${fxRows(k)}</div>${n ? `<div class="mixes" data-k="${k}" hidden>${mixPages(k)}</div>` : ''}<div class="acts">${acts}</div>`;
+}
+function toggleMix(btn) {
+  const box = $('.mixes'), open = box.hidden;
+  box.hidden = !open; $('.info').hidden = open;
+  btn.setAttribute('aria-pressed', open); sfx.pick();
+}
+function turnPage(step) {
+  const box = $('.mixes'), pages = [...box.querySelectorAll('.page')], at = pages.findIndex(p => p.classList.contains('on')), to = (at + step + pages.length) % pages.length;
+  pages[at].classList.remove('on'); pages[to].classList.add('on');
+  box.querySelector('.pager b').textContent = mixTitle(box.dataset.k, to); sfx.pick();
 }
 function sheetHtml() {
   const p = find(sel);
@@ -242,7 +264,7 @@ app.addEventListener('pointerup', ev => {
   if (same) turnSelected(); else { sfx.pick(); select(d.src); }
 });
 app.addEventListener('pointercancel', ev => { if (drag && ev.pointerId === drag.pid) endDrag(); });
-addEventListener('keydown', ev => { if (ev.key === 'r' || ev.key === 'R') { if (drag && drag.live) spin(); else if (sel) turnSelected(); } if (ev.key === 'Escape' && sel) select(null); });
+addEventListener('keydown', ev => { if (ev.key === 'r' || ev.key === 'R') { if (drag && drag.live) spin(); else if (sel) turnSelected(); } if (ev.key === 'Escape' && sel) select(null); if (/^Arrow(Left|Right)$/.test(ev.key) && $('.mixes:not([hidden])')) turnPage(ev.key === 'ArrowLeft' ? -1 : 1); });
 addEventListener('contextmenu', ev => ev.preventDefault());
 addEventListener('wheel', () => { if (drag && drag.live && performance.now() - (drag.spun || 0) > 180) { drag.spun = performance.now(); spin(); } }, { passive: true });
 
@@ -408,6 +430,7 @@ const DO = {
   sound: () => { pref.sound = !pref.sound; savePref(); menu(); sfx.pick(); },
   roll: () => { const c = E.rerollCost(S.rolls); if (S.gold < c) return; S.gold -= c; S.rolls++; S.shop = shopRng(R => E.rollShop(R, S.round)); sel = null; sfx.turn(); save(); showShop(); },
   bags: () => { bagMode = !bagMode; sel = null; showShop(); if (bagMode) toast('Drag a bag. Its items travel with it.'); },
+  mix: toggleMix, mixPrev: () => turnPage(-1), mixNext: () => turnPage(1),
   fight: startFight, turn: turnSelected, unsel: () => select(null),
   buy: () => stow(sel), stow: () => stow(sel), sell: () => sell(sel),
   speed: () => { pref.speed = pref.speed === 1 ? 2 : pref.speed === 2 ? 4 : 1; savePref(); $('#speed').textContent = `Speed ${pref.speed}x`; },
@@ -421,7 +444,7 @@ addEventListener('pointerdown', ev => { pressed = ev.target.closest('[data-do]')
 app.addEventListener('click', ev => {
   const b = ev.target.closest('[data-do]');
   if (b && ev.detail && b !== pressed) return;
-  if (b && !drag) return DO[b.dataset.do]();
+  if (b && !drag) return DO[b.dataset.do](b);
   const peek = ev.target.closest('[data-peek]');
   if (peek && fight) {
     if (!fight.paused) DO.pause();

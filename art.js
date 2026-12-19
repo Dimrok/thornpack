@@ -114,6 +114,9 @@ const ICON = {
   regen: ic('<path d="M7 2h6v5h5v6h-5v5H7v-5H2V7h5z" fill="#8fe388"/>'),
   poison: ic('<path d="M10 1q7 8 7 12a7 6 0 0 1-14 0q0-4 7-12z" fill="#c07be8"/>'),
   chill: ic('<path d="M10 1v18M2 5.500l16 9M2 14.500l16-9" stroke="#9fe6ff" stroke-width="3" stroke-linecap="round"/>'),
+  mix: ic('<path d="M2.500 1.500L10 8.500l7.500-7M10 8.500V18M4.500 13L10 18.500l5.500-5.500" fill="none" stroke="currentColor" stroke-width="2.800" stroke-linecap="round" stroke-linejoin="round"/>'),
+  left: ic('<path d="M13 3L6 10l7 7" fill="none" stroke="currentColor" stroke-width="3.500" stroke-linecap="round" stroke-linejoin="round"/>'),
+  right: ic('<path d="M7 3l7 7l-7 7" fill="none" stroke="currentColor" stroke-width="3.500" stroke-linecap="round" stroke-linejoin="round"/>'),
   turn: ic('<path d="M15.500 5.500A7 7 0 1 0 17 11" fill="none" stroke="currentColor" stroke-width="2.500" stroke-linecap="round"/><path d="M17.500 1.500v6h-6z" fill="currentColor"/>'),
 };
 
