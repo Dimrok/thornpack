@@ -154,7 +154,7 @@ function mixPages(k) {
   const all = mixes(k), pic = q => `<figure><div class="pic r${ITEMS[q].r}">${fitArt(q, 0, 72, 60, 26)}</div><figcaption>${ITEMS[q].n}</figcaption></figure>`;
   return `<div class="pager">${all.length > 1 ? `<button data-do="mixPrev" aria-label="Previous combination">${ICON.left}</button>` : ''}<b aria-live="polite">${mixTitle(k, 0)}</b>${all.length > 1 ? `<button data-do="mixNext" aria-label="Next combination">${ICON.right}</button>` : ''}</div>
     <div class="pages">${all.map(([a, b, to], i) => `<div class="page${i ? '' : ' on'}"><div class="sum">${pic(a)}<i>+</i>${pic(b)}<i>=</i>${pic(to)}</div>${to === k ? '' : fxRows(to)}</div>`).join('')}</div>
-    <p class="kind">Side by side, they combine after combat.</p>`;
+    <p class="kind">Place them side by side to combine.</p>`;
 }
 const mixTitle = (k, i) => { const all = mixes(k); return all[0][2] === k ? 'Made from' : all.length > 1 ? `Combination ${i + 1} of ${all.length}` : 'Combination'; };
 // The item card, shared by the shop sheet and the battle view.
