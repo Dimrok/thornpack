@@ -126,6 +126,80 @@ const run = (a, b, seed) => { const B = E.battle(a, b, seed); let n = 0; while (
   // A battle does not depend on the order of the list.
   for (let s = 0; s < 120; s++) { const a = E.opponent(s, 4 + s % 9), b = E.opponent(s + 500, 4 + s % 9), x = run(a, b, s), y = run({ ...a, board: mix(a.board) }, b, s); assert(x.t === y.t && x.sides[0].hp === y.sides[0].hp, 'battle order'); }
   assert(new Set(E.RECIPES.map(r => r.slice(0, 2).sort().join())).size === E.RECIPES.length, 'each pair makes one item');
+  // The Run: the save object and its rules. Each check makes its own run and rng, so the report below does not move.
+  {
+    const { Run } = E, js = JSON.stringify, copy = o => JSON.parse(js(o)), m = i => ({ from: 'm', i });
+    const S = Run.create(5), R5 = E.rng(5);
+    assert.deepStrictEqual(Object.keys(S), ['v', 'seed', 'rng', 'round', 'wins', 'lives', 'gold', 'board', 'stash', 'shop', 'rolls', 'nid', 'phase'], 'a new run has the old save shape');
+    assert.deepStrictEqual(S.shop, E.rollShop(R5, 1, [], E.starter()), 'the first shop');
+    assert(S.gold === 10 && S.rng === R5.s && js(Run.create(5)) === js(S) && js(copy(S)) === js(S), 'a new run is the same every time');
+    // Buy into the board and the stash. Pieces pushed off the board go to the stash.
+    S.gold = 20; S.shop[0] = { k: 'stone', r: 0, price: 3, sale: false }; S.shop[1] = { k: 'cap', r: 1, price: 4, sale: false };
+    let res = Run.place(S, m(0), 2, 2, 0);
+    assert(res.ok && res.out[0].k === 'knife' && S.gold === 17 && S.nid === 11 && S.shop[0].gone, 'buy onto the board');
+    assert.deepStrictEqual(Object.keys(S.board.find(p => p.id === 10)), ['id', 'k', 'x', 'y', 'r'], 'a bought piece');
+    assert.deepStrictEqual(S.stash, [{ id: 2, k: 'knife', r: 0 }], 'a pushed piece goes to the stash');
+    res = Run.stash(S, m(1));
+    assert(res.ok && S.gold === 13 && S.nid === 12 && js(S.stash.at(-1)) === js({ id: 11, k: 'cap', r: 1 }), 'buy into the stash');
+    assert(!Run.find(S, m(1)) && Run.find(S, m(2)).id === -1, 'a bought card is gone');
+    // Short of gold: nothing changes.
+    S.gold = 1; let before = js(S);
+    assert.deepStrictEqual(Run.place(S, m(2), 4, 3, 0), { ok: false, need: S.shop[2].price - 1 });
+    assert.deepStrictEqual(Run.stash(S, m(2)), { ok: false, need: S.shop[2].price - 1 });
+    assert(js(S) === before, 'buying needs gold');
+    // Sell and stash. The main pack stays.
+    for (const f of [Run.sell, Run.stash]) assert.deepStrictEqual(f(S, { from: 'b', id: 1 }), { ok: false, why: 'pack' });
+    assert(js(S) === before, 'the pack cannot be sold or stashed');
+    Run.sell(S, { from: 's', id: 2 });
+    assert(S.gold === 1 + E.sellPrice('knife') && !S.stash.some(p => p.id === 2), 'sell from the stash');
+    Run.stash(S, { from: 'b', id: 10 });
+    assert(!S.board.some(p => p.id === 10) && js(S.stash.at(-1)) === js({ id: 10, k: 'stone', r: 0 }), 'stash a board piece');
+    Run.place(S, { from: 's', id: 10 }, 2, 2, 1);
+    assert(!S.stash.some(p => p.id === 10) && S.board.find(p => p.id === 10).r === 1, 'drop a stash piece on the board');
+    const o = E.opponent(0, 8), belt = o.board.find(p => p.k === 'belt'), T = { ...Run.create(1), board: o.board, gold: 0 };
+    Run.sell(T, { from: 'b', id: belt.id });
+    assert(T.gold === E.sellPrice('belt') && T.stash.length === 2 && T.stash.every(p => 'x' in p), 'a sold bag leaves its items in the stash, as they were');
+    // Turn shop and stash items. A board piece is turned by game.js.
+    Run.turn(S, m(2)); Run.turn(S, { from: 's', id: 11 });
+    assert(S.shop[2].r === 1 && S.stash.find(p => p.id === 11).r === 2 && !Run.turn(S, { from: 'b', id: 10 }), 'turn');
+    // Reserve and reroll.
+    S.gold = 9; const kept = S.shop[3];
+    assert(Run.hold(S, 3).held && Run.reroll(S) && S.shop[3] === kept && S.gold === 8 && S.rolls === 1, 'a reserved item stays');
+    assert(!Run.hold(S, 3).held && js(S).includes('"held":false'), 'release');
+    S.rolls = 4; Run.reroll(S);
+    assert(S.gold === 6 && S.rolls === 5, 'the fifth reroll costs 2');
+    S.gold = 1; before = js(S);
+    assert(!Run.canReroll(S) && !Run.reroll(S) && js(S) === before, 'a reroll needs gold');
+    S.gold = 9; S.shop.forEach(e => { e.held = true; }); before = js(S);
+    assert(!Run.canReroll(S) && !Run.reroll(S) && js(S) === before, 'no reroll when every item is reserved');
+    // Settle: score, merge, next round, income with the Coin purse, then a shop that leans toward the merged bag.
+    const settled = (won, board) => {
+      const U = { ...Run.create(7), round: 3, gold: 2, rolls: 3, phase: 'battle', board }, was = copy(U), mm = E.merge(was.board), Rs = E.rng(was.rng);
+      const shop = E.rollShop(Rs, 4, was.shop, mm.board), end = Run.settle(U, won);
+      assert.deepStrictEqual(U.board, mm.board, 'merge first');
+      assert(end.pay === E.income(4) + board.filter(p => p.k === 'purse').length && U.gold === 2 + end.pay, 'income');
+      assert(js(U.shop) === js(shop) && U.rng === Rs.s && U.round === 4 && U.rolls === 0 && U.phase === 'shop', 'the next shop');
+      assert.deepStrictEqual([U.wins, U.lives], won ? [1, E.LIVES] : [0, E.LIVES - 1]);
+      return end;
+    };
+    const pair = E.starter().concat({ id: 8, k: 'cap', x: 1, y: 2, r: 0 }, { id: 9, k: 'purse', x: 1, y: 3, r: 0 });
+    assert.deepStrictEqual(settled(true, pair).made, ['venom'], 'settle after a win');
+    assert(settled(false, E.starter()).pay === E.income(4), 'settle after a loss');
+    // Run over: no income, no shop, no rng.
+    for (const [won, wins, lives] of [[false, 3, 1], [true, E.MAX_WINS - 1, 2]]) {
+      const U = { ...Run.create(3), wins, lives }, was = js(U.shop), seed = U.rng, end = Run.settle(U, won);
+      assert(end.over && !end.pay && U.rng === seed && js(U.shop) === was && Run.over(U), 'run over');
+    }
+    assert(!Run.over({ wins: E.MAX_WINS - 1, lives: 1 }) && Run.over({ wins: E.MAX_WINS, lives: 1 }) && Run.over({ wins: 0, lives: 0 }), 'the run-over rule');
+    // Fight: one warning without a weapon. The battle uses the old seeds.
+    const F = { ...Run.create(2), board: [E.starter()[0]] };
+    assert(!Run.fight(F) && F.warned && Run.fight(F) && F.phase === 'battle' && !F.warned && Object.keys(F).at(-1) === 'warned', 'the warning');
+    const seed = Math.imul(F.seed ^ 0x9e3779b9, F.round * 2 + 1) | 0, { foe, B } = Run.match(F), B2 = run({ board: F.board, hp: E.maxHp(F.round) }, foe, seed ^ 77);
+    assert.deepStrictEqual(foe, E.opponent(seed, F.round));
+    while (!B.done) B.step();
+    assert(B.t === B2.t && B.winner === B2.winner && B.sides[1].hp === B2.sides[1].hp, 'match uses the old seeds');
+    assert(Run.earn(3, [{ k: 'purse' }], .7) === E.income(3) * .7 + 1 && [...Array(20)].every((_, i) => Run.earn(i + 1, []) === E.income(i + 1)), 'opponents earn the same way');
+  }
   console.log('rules: ok');
 }
 
@@ -153,7 +227,7 @@ for (const skill of [.85, 1, 1.15, 1.3]) {
   let won = 0, wins = 0; const N = 60;
   for (let i = 0; i < N; i++) {
     let w = 0, l = 0, r = 1;
-    while (w < E.MAX_WINS && l < E.LIVES) { run(E.opponent(i * 13 + 5, r, skill), E.opponent(i * 1009 + r * 31 + 3, r), i * 99 + r).winner === 0 ? w++ : l++; r++; }
+    while (!E.Run.over({ wins: w, lives: E.LIVES - l })) { run(E.opponent(i * 13 + 5, r, skill), E.opponent(i * 1009 + r * 31 + 3, r), i * 99 + r).winner === 0 ? w++ : l++; r++; }
     wins += w; if (w === E.MAX_WINS) won++;
   }
   console.log(`budget x${skill}: ${Math.round(100 * won / N)}% of runs won, ${(wins / N).toFixed(1)} wins on average`);

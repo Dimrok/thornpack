@@ -43,34 +43,15 @@ function fitArt(k, r, w, h, max = 40) {      // a piece centred in a w by h box
 }
 const pcBox = (p, c, ox = 0, oy = 0) => { const s = E.shape(p.k, p.r); return `left:${(p.x - ox) * c}px;top:${(p.y - oy) * c}px;width:${s.w * c}px;height:${s.h * c}px`; };
 const RARITY = ['Common', 'Rare', 'Epic', 'Combined'];
-const shopRng = fn => { const R = E.rng(S.rng), v = fn(R); S.rng = R.s; return v; };
 
-/* ---------- run ---------- */
-function newRun() {
-  const seed = (Math.random() * 2 ** 31) | 0;
-  S = { v: 1, seed, rng: seed, round: 1, wins: 0, lives: E.LIVES, gold: E.income(1), board: E.starter(), stash: [], shop: [], rolls: 0, nid: 10, phase: 'shop' };
-  S.shop = shopRng(R => E.rollShop(R, 1, [], S.board));
-  save();
-}
-const nextShop = () => shopRng(R => E.rollShop(R, S.round, S.shop, S.board));      // reserved items stay, the rest leans toward the bag
-const foeSeed = () => Math.imul(S.seed ^ 0x9e3779b9, S.round * 2 + 1) | 0;
+/* ---------- run (the rules live in E.Run) ---------- */
+function newRun() { S = E.Run.create((Math.random() * 2 ** 31) | 0); save(); }
 function settle(won) {
-  won ? S.wins++ : S.lives--;
-  const m = E.merge(S.board);
-  S.board = m.board;
-  S.round++;
-  const over = S.wins >= E.MAX_WINS || S.lives <= 0;
-  let pay = 0;
-  if (over) {
-    pref.runs++; pref.best = Math.max(pref.best, S.wins); if (S.wins >= E.MAX_WINS) pref.trophies++;
-    savePref();
-  } else {
-    pay = E.income(S.round) + S.board.filter(p => p.k === 'purse').length;
-    S.gold += pay; S.rolls = 0; S.phase = 'shop';
-    S.shop = nextShop();
+  const end = E.Run.settle(S, won);
+  if (end.over) {
+    pref.runs++; pref.best = Math.max(pref.best, end.wins); if (end.wins >= E.MAX_WINS) pref.trophies++;
+    savePref(); S = null;
   }
-  const end = { won, over, pay, made: m.made, wins: S.wins, lives: S.lives };
-  if (over) S = null;
   save();
   return end;
 }
@@ -138,16 +119,13 @@ function showShop() {
   <div class="grow"><div id="board" class="${bagMode ? 'bagmode' : ''}" style="width:${W * cell}px;height:${H * cell}px">${boardHtml(S.board)}</div></div>
   <div id="low"><div id="stash">${S.stash.length ? S.stash.map(p => `<div class="tile" data-g="s:${p.id}">${fitArt(p.k, p.r, Math.min(48, (app.clientWidth - 36) / S.stash.length - 6), 48, 26)}</div>`).join('') : '<p>Stash: drop spare items here. They do not fight.</p>'}</div>
     <div id="shop" style="--card:${cardH}px">${S.shop.map((e, i) => e.gone ? '<div class="card sold"></div>' : `<div class="card r${ITEMS[e.k].r}${e.price > S.gold ? ' poor' : ''}${e.held ? ' held' : ''}" data-g="m:${i}">${e.held ? `<em aria-label="Reserved">${ICON.lock}</em>` : ''}${e.sale ? '<i>Sale</i>' : ''}<div class="art" style="left:4px;top:4px">${fitArt(e.k, e.r, cw - 8, cardH - 34, 40)}</div><b>${ICON.coin} ${e.price}</b></div>`).join('')}</div>
-    <div class="foot"><button class="flat" data-do="roll" ${S.gold < cost || S.shop.every(E.held) ? 'disabled' : ''} aria-label="New shop items for ${cost} gold">${ICON.turn} ${cost} ${ICON.coin}</button><button class="${bagMode ? 'on' : 'flat'}" data-do="bags" aria-pressed="${bagMode}">Move bags</button><button class="go" data-do="fight">Fight</button></div>
+    <div class="foot"><button class="flat" data-do="roll" ${E.Run.canReroll(S) ? '' : 'disabled'} aria-label="New shop items for ${cost} gold">${ICON.turn} ${cost} ${ICON.coin}</button><button class="${bagMode ? 'on' : 'flat'}" data-do="bags" aria-pressed="${bagMode}">Move bags</button><button class="go" data-do="fight">Fight</button></div>
     <div id="sellzone"></div>${sel ? sheetHtml() : ''}</div>`;
 }
 
 /* ---------- item sheet ---------- */
 // A source is where a piece comes from: {from: 'b' board, 's' stash, 'm' shop, id or i}.
-function find(src) {
-  if (src.from === 'm') { const e = S.shop[src.i]; return e && !e.gone ? { id: -1, k: e.k, r: e.r, price: e.price, held: e.held } : null; }
-  return (src.from === 'b' ? S.board : S.stash).find(p => p.id === src.id) || null;
-}
+function find(src) { return E.Run.find(S, src); }
 // One row per trigger: [css class, label, text]. Labels match the hooks in engine.js.
 const WHEN = { start: 'Start of combat', hit: 'On hit', guard: 'A weapon hits you', ward: 'Always', low: 'Below half health, once', thirst: 'Out of stamina, once', dry: 'Out of Mana, once', always: 'Always' };
 function effects(k) {
@@ -227,10 +205,7 @@ const select = src => { sel = src; showShop(); };
 function turnSelected() {
   const p = find(sel);
   if (!p) return;
-  const r = (p.r + 1) % 4;
-  if (sel.from === 'm') S.shop[sel.i].r = r;
-  else if (sel.from === 's') p.r = r;
-  else {
+  if (!E.Run.turn(S, sel)) {      // a board piece: try nearby spots and more turns until one fits
     const at = [[0, 0], [-1, 0], [0, -1], [1, 0], [0, 1], [-1, -1], [1, 1], [-2, 0], [0, -2], [1, -1], [-1, 1]];
     let done = false;
     for (let k = 1; k < 4 && !done; k++) for (const [dx, dy] of at) {      // skip a direction that does not fit
@@ -246,30 +221,21 @@ function turnSelected() {
   sfx.turn(); save(); showShop();
 }
 function sell(src) {
-  const p = find(src);
-  if (p.k === 'pack') return toast('You cannot sell your main pack.');
-  if (src.from === 'b') { const res = E.remove(S.board, p.id); S.board = res.board; S.stash.push(...res.out); }
-  else S.stash = S.stash.filter(q => q.id !== p.id);
-  S.gold += E.sellPrice(p.k);
+  if (!E.Run.sell(S, src).ok) return toast('You cannot sell your main pack.');
   sel = null; sfx.coin(); save(); showShop();
 }
+const poor = need => { sfx.no(); toast(`You need ${need} more gold.`); };
 function stow(src) {
-  const p = find(src);
-  if (p.k === 'pack') return toast('Your main pack stays on the board.');
-  if (src.from === 'm') { if (!pay(src)) return; S.stash.push({ id: S.nid++, k: p.k, r: p.r }); }
-  else if (src.from === 'b') { const res = E.remove(S.board, p.id); S.board = res.board; S.stash.push({ id: p.id, k: p.k, r: p.r }, ...res.out); }
+  const res = E.Run.stash(S, src);
+  if (res.why) return toast('Your main pack stays on the board.');
+  if (res.need) return poor(res.need);
+  if (src.from === 'm') sfx.coin();
   sel = null; sfx.drop(); save(); showShop();
 }
 function hold(src) {
-  const e = S.shop[src.i];
-  e.held = !e.held; sel = null; sfx.pick(); save(); showShop();
+  const e = E.Run.hold(S, src.i);
+  sel = null; sfx.pick(); save(); showShop();
   toast(e.held ? `${ITEMS[e.k].n} reserved. It stays when the shop changes.` : `${ITEMS[e.k].n} released.`);
-}
-function pay(src) {
-  const e = S.shop[src.i];
-  if (e.price > S.gold) { sfx.no(); toast(`You need ${e.price - S.gold} more gold.`); return false; }
-  S.gold -= e.price; e.gone = true; sfx.coin();
-  return true;
 }
 
 /* ---------- drag and drop (pointer events, so mouse and touch share one path) ---------- */
@@ -359,11 +325,10 @@ function endDrag() { drag = null; floater.innerHTML = ''; app.classList.remove('
 function dropDrag() {
   const { src, p, r, zone, fit } = drag;
   if (zone === 'board' && fit) {
-    if (src.from !== 'm' || pay(src)) {
-      const own = src.from === 'm' ? { id: S.nid++, k: p.k } : { id: p.id, k: p.k };
-      if (src.from === 's') S.stash = S.stash.filter(q => q.id !== p.id);
-      const res = E.place(S.board, src.from === 'b' ? p : own, fit.x, fit.y, r);
-      S.board = res.board; S.stash.push(...res.out.map(q => ({ id: q.id, k: q.k, r: q.r })));
+    const res = E.Run.place(S, src, fit.x, fit.y, r);
+    if (res.need) poor(res.need);
+    else {
+      if (src.from === 'm') sfx.coin();
       if (res.out.length) toast(res.out.length > 1 ? `${res.out.length} items moved to your stash.` : `${ITEMS[res.out[0].k].n} moved to your stash.`);
       sfx.drop(); save();
     }
@@ -376,8 +341,8 @@ function dropDrag() {
 
 /* ---------- battle screen ---------- */
 function startFight() {
-  if (!S.board.some(p => ITEMS[p.k].w) && !S.warned) { S.warned = true; toast('You have no weapon in your bag. Tap Fight again to go anyway.'); return; }
-  S.phase = 'battle'; S.warned = false; sel = null; bagMode = false; save();
+  if (!E.Run.fight(S)) { toast('You have no weapon in your bag. Tap Fight again to go anyway.'); return; }
+  sel = null; bagMode = false; save();
   showFight();
 }
 function miniPack(board, i, box) {
@@ -390,7 +355,7 @@ function miniPack(board, i, box) {
   }).join('')}</div>`;
 }
 function showFight() {
-  const foe = E.opponent(foeSeed(), S.round), me = { board: S.board, hp: E.maxHp(S.round) };
+  const { foe, B } = E.Run.match(S);
   const boxW = (app.clientWidth - 30) / 2, boxH = Math.max(110, Math.min(app.clientHeight * .33, 240));
   const side = (cls, name, i) => `<div class="${cls}"><b>${name}</b><div class="hp"><i id="hp${i}"></i><span id="hn${i}"></span></div><div class="res"><div class="sta"><i id="st${i}"></i></div><span class="mana" id="mn${i}" hidden></span></div><div class="chips" id="ch${i}"></div></div>`;
   app.innerHTML = `<div class="bar"><span>Round ${S.round}</span><span>${ICON.cup} ${S.wins}/${E.MAX_WINS}</span><span class="lives">${ICON.heart.repeat(S.lives)}</span></div>
@@ -398,7 +363,7 @@ function showFight() {
     <div id="arena">${scene()}<div class="fighter" id="f0">${person(0, 0)}</div><div class="fighter" id="f1">${person(foe.look, foe.look ? foe.hue : 1 + foe.hue % 3)}</div><div id="clock"></div></div>
     <div class="packs"><div>${miniPack(S.board, 0, { w: boxW, h: boxH })}</div><div>${miniPack(foe.board, 1, { w: boxW, h: boxH })}</div></div>
     <div class="foot" style="margin-top:auto"><button class="flat" data-do="speed" id="speed">Speed ${pref.speed}x</button><button class="flat" data-do="pause" id="pause">Pause</button><button style="flex:1" data-do="skip">Skip to result</button></div>`;
-  fight = { B: E.battle(me, foe, foeSeed() ^ 77), acc: -.9, last: performance.now(), paused: false, foe };
+  fight = { B, acc: -.9, last: performance.now(), paused: false, foe };
   for (const s of fight.B.sides) $('#mn' + s.i).hidden = !s.magic;
   fight.fills = [0, 1].map(i => fight.B.sides[i].its.filter(it => it.d.cd).map(it => [it, document.querySelector(`#p${i}_${it.id} .fill`)]));
   paint();
@@ -475,7 +440,7 @@ const DO = {
   shop: () => showShop(), title: showTitle, help, menu,
   close: () => $('.veil')?.remove(),
   sound: () => { pref.sound = !pref.sound; savePref(); menu(); sfx.pick(); },
-  roll: () => { const c = E.rerollCost(S.rolls); if (S.gold < c || S.shop.every(E.held)) return; S.gold -= c; S.rolls++; S.shop = nextShop(); sel = null; sfx.turn(); save(); showShop(); },
+  roll: () => { if (!E.Run.reroll(S)) return; sel = null; sfx.turn(); save(); showShop(); },
   bags: () => { bagMode = !bagMode; sel = null; showShop(); if (bagMode) toast('Drag a bag. Its items travel with it.'); },
   mix: toggleMix, mixPrev: () => turnPage(-1), mixNext: () => turnPage(1),
   fight: startFight, turn: turnSelected, unsel: () => select(null),

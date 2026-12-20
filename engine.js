@@ -294,6 +294,8 @@ function merge(board) {
 /* ---------- economy ---------- */
 const maxHp = round => 30 + (round - 1) * 11;
 const income = round => round === 1 ? 10 : 8 + Math.min(4, Math.floor(round / 3));
+// Gold at the start of a round: income, scaled for opponents, plus 1 for each Coin purse. One expression, so float sums stay the same.
+const earn = (round, board, power = 1) => income(round) * power + board.filter(p => p.k === 'purse').length;
 const sellPrice = k => Math.max(1, Math.floor(ITEMS[k].c / 2));
 const rerollCost = n => n < 4 ? 1 : 2;
 const pool = (bag, r) => Object.keys(ITEMS).filter(k => k !== 'pack' && !!ITEMS[k].bag === bag && ITEMS[k].r === r);
@@ -494,7 +496,7 @@ function opponent(seed, round, budget) {
   let board = starter(), gold = 0, id = 10;
   for (let rd = 1; rd <= round; rd++) {
     if (rd > 1) board = merge(board).board;
-    gold += income(rd) * power + board.filter(p => p.k === 'purse').length;
+    gold += earn(rd, board, power);
     let shop = rollShop(R, rd, [], board), rolls = 0, sold = 0;
     for (let guard = 0; guard < 40; guard++) {
       const free = layer(board, true).size - layer(board, false).size;
@@ -537,5 +539,98 @@ function opponent(seed, round, budget) {
   return { board, style: style.n, hp: maxHp(round), look: Math.floor(R() * 3), hue: Math.floor(R() * 4), name: pick(R, ['Bristle', 'Old Moss', 'Nettle', 'Pip', 'Sorrel', 'Burdock', 'Tansy', 'Quill', 'Fennel', 'Madder']) };
 }
 
-root.Engine = { W, H, CHILL, MAX_CHILL, MAX_WINS, LIVES, DT, FATIGUE, ITEMS, RECIPES, rng, shape, slots, aims, fits, isBag, cellsOf, layer, check, place, remove, riders, carry, links, merge, recipe, maxHp, income, sellPrice, rerollCost, rollShop, lean, LEAN, RES, held, starter, battle, opponent, bestSpot };
+/* ---------- run ----------
+   The Run is the plain save object S: { v, seed, rng, round, wins, lives, gold, board, stash, shop, rolls, nid, phase, warned? }.
+   Every rule changes S in place, so the key order and the save stay exactly as before. game.js only reads S to draw it.
+   A source is where a piece comes from: {from: 'b' board, 's' stash, 'm' shop, id or i}. */
+const shopRoll = (S, fn) => { const R = rng(S.rng), v = fn(R); S.rng = R.s; return v; };      // the only reader of the rng state
+const nextShop = S => shopRoll(S, R => rollShop(R, S.round, S.shop, S.board));      // reserved items stay, the rest leans toward the bag
+const foeSeed = S => Math.imul(S.seed ^ 0x9e3779b9, S.round * 2 + 1) | 0;
+function buy(S, i) {      // pay for a shop entry, or say how much gold is missing
+  const e = S.shop[i];
+  if (e.price > S.gold) return { ok: false, need: e.price - S.gold };
+  S.gold -= e.price; e.gone = true;
+  return { ok: true };
+}
+const Run = {
+  create(seed) {
+    const S = { v: 1, seed, rng: seed, round: 1, wins: 0, lives: LIVES, gold: income(1), board: starter(), stash: [], shop: [], rolls: 0, nid: 10, phase: 'shop' };
+    S.shop = shopRoll(S, R => rollShop(R, 1, [], S.board));
+    return S;
+  },
+  find(S, src) {
+    if (src.from === 'm') { const e = S.shop[src.i]; return e && !e.gone ? { id: -1, k: e.k, r: e.r, price: e.price, held: e.held } : null; }
+    return (src.from === 'b' ? S.board : S.stash).find(p => p.id === src.id) || null;
+  },
+  // Drop a dragged piece on the board at a spot the caller has checked. Pieces pushed out go to the stash.
+  place(S, src, x, y, r) {
+    const p = Run.find(S, src);
+    if (src.from === 'm') { const b = buy(S, src.i); if (!b.ok) return b; }
+    const own = src.from === 'm' ? { id: S.nid++, k: p.k } : { id: p.id, k: p.k };
+    if (src.from === 's') S.stash = S.stash.filter(q => q.id !== p.id);
+    const res = place(S.board, src.from === 'b' ? p : own, x, y, r);
+    S.board = res.board; S.stash.push(...res.out.map(q => ({ id: q.id, k: q.k, r: q.r })));
+    return { ok: true, out: res.out };
+  },
+  stash(S, src) {
+    const p = Run.find(S, src);
+    if (p.k === 'pack') return { ok: false, why: 'pack' };
+    if (src.from === 'm') { const b = buy(S, src.i); if (!b.ok) return b; S.stash.push({ id: S.nid++, k: p.k, r: p.r }); }
+    else if (src.from === 'b') { const res = remove(S.board, p.id); S.board = res.board; S.stash.push({ id: p.id, k: p.k, r: p.r }, ...res.out); }
+    return { ok: true };
+  },
+  sell(S, src) {
+    const p = Run.find(S, src);
+    if (p.k === 'pack') return { ok: false, why: 'pack' };
+    if (src.from === 'b') { const res = remove(S.board, p.id); S.board = res.board; S.stash.push(...res.out); }
+    else S.stash = S.stash.filter(q => q.id !== p.id);
+    S.gold += sellPrice(p.k);
+    return { ok: true };
+  },
+  hold(S, i) { const e = S.shop[i]; e.held = !e.held; return { held: e.held, k: e.k }; },
+  // Turn a shop or stash item. A board piece may need to shift, so game.js turns it for now.
+  turn(S, src) {
+    const p = Run.find(S, src), r = (p.r + 1) % 4;
+    if (src.from === 'm') S.shop[src.i].r = r;
+    else if (src.from === 's') p.r = r;
+    else return false;
+    return true;
+  },
+  canReroll: S => S.gold >= rerollCost(S.rolls) && !S.shop.every(held),
+  reroll(S) {
+    if (!Run.canReroll(S)) return false;
+    S.gold -= rerollCost(S.rolls); S.rolls++; S.shop = nextShop(S);
+    return true;
+  },
+  // The first Fight without a weapon only warns. warned stays in the save once set.
+  fight(S) {
+    if (!S.board.some(p => ITEMS[p.k].w) && !S.warned) { S.warned = true; return false; }
+    S.phase = 'battle'; S.warned = false;
+    return true;
+  },
+  // This round's opponent and battle. The opponent is slow to build, so build it once.
+  match(S) {
+    const foe = opponent(foeSeed(S), S.round), seed = foeSeed(S) ^ 77;
+    return { foe, B: battle({ board: S.board, hp: maxHp(S.round) }, foe, seed) };
+  },
+  // After a battle: score it, merge, next round, then pay and roll the shop unless the run is over.
+  settle(S, won) {
+    won ? S.wins++ : S.lives--;
+    const m = merge(S.board);
+    S.board = m.board;
+    S.round++;
+    const over = Run.over(S);
+    let pay = 0;
+    if (!over) {
+      pay = earn(S.round, S.board);
+      S.gold += pay; S.rolls = 0; S.phase = 'shop';
+      S.shop = nextShop(S);
+    }
+    return { won, over, pay, made: m.made, wins: S.wins, lives: S.lives };
+  },
+  over: S => S.wins >= MAX_WINS || S.lives <= 0,
+  earn,
+};
+
+root.Engine = { W, H, CHILL, MAX_CHILL, MAX_WINS, LIVES, DT, FATIGUE, ITEMS, RECIPES, rng, shape, slots, aims, fits, isBag, cellsOf, layer, check, place, remove, riders, carry, links, merge, recipe, maxHp, income, sellPrice, rerollCost, rollShop, lean, LEAN, RES, held, starter, battle, opponent, bestSpot, Run };
 })(typeof module !== 'undefined' ? module.exports : window);
