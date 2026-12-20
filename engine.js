@@ -81,7 +81,7 @@ const ITEMS = {
   pumpkin: { n: 'Prize pumpkin', c: 5, r: 1, s: ['XX', 'XX'], tags: ['plant', 'food'], p: ['*XX*', '*XX*'], t: { start: '+18 health for this combat', star: ['Each food', '+4 more health'] }, start: (B, S, it) => { const n = 18 + 4 * it.stars; S.max += n; S.hp += n; }, star: { on: food, go: () => {} } },
   // protection
   buckler: { n: 'Wooden buckler', c: 5, r: 0, s: ['XX', 'XX'], tags: ['armor'], t: { start: 'Gain 6 Block', guard: '30% chance to take 5 less damage' }, start: (B, S, it) => B.block(S, 6, it), guard: (B, S, it) => B.R() < .3 ? 5 : 0 },
-  boots:   { n: 'Trail boots', c: 4, r: 0, s: ['X.', 'XX'], tags: ['armor'], t: { start: 'Gain 5 Block', always: '+1 max stamina. Stamina returns 25% faster.' }, start: (B, S, it) => { B.block(S, 5, it); S.maxSta++; S.sta++; S.reg += .25; } },
+  boots:   { n: 'Trail boots', c: 4, r: 0, s: ['X.', 'XX'], tags: ['armor'], t: { start: 'Gain 5 Block', always: '+1 max stamina. Stamina returns 25% faster.' }, start: (B, S, it) => { B.block(S, 5, it); S.maxSta++; S.sta++; S.reg *= 1.25; } },
   vest:    { n: 'Bark vest', c: 7, r: 1, s: ['XX', 'XX', 'XX'], tags: ['armor'], t: { start: 'Gain 36 Block' }, start: (B, S, it) => B.block(S, 36, it) },
   pot:     { n: 'Pot helmet', c: 4, r: 0, s: ['XX'], tags: ['armor'], t: { start: 'Gain 8 Block', guard: ['Critical hit on you', 'Take 6 less damage'] }, start: (B, S, it) => B.block(S, 8, it), guard: (B, S, it, crit) => crit ? 6 : 0 },
   cloak:   { n: 'Wool cloak', c: 6, r: 1, s: ['XX', 'XX'], tags: ['armor'], t: { start: 'Gain 14 Block', ward: '40% chance to resist Poison and Chill' }, start: (B, S, it) => B.block(S, 14, it), ward: .4 },
@@ -91,7 +91,7 @@ const ITEMS = {
   // helpers
   crystal: { n: 'Blue crystal', c: 4, r: 0, s: ['X', 'X'], tags: ['magic'], cd: 3, t: { act: 'Gain 2 Mana' }, act: (B, S, it) => B.buff(S, 'mana', 2, it) },
   flask:   { n: 'Mana flask', c: 3, r: 0, s: ['X'], tags: ['potion', 'magic'], t: { dry: 'Gain 7 Mana' }, dry: (B, S, it) => B.buff(S, 'mana', 7, it) },
-  moth:    { n: 'Glow moth', c: 5, r: 1, s: ['XX'], tags: ['pet', 'magic'], cd: 3.5, p: ['oXXo'], t: { act: 'Gain 1 Luck', dia: ['Weapon triggers', 'Gain 1 Mana'] }, act: (B, S, it) => B.buff(S, 'luck', 1, it), dia: { on: weapon, go: (B, S, it) => B.buff(S, 'mana', 1, it) } },
+  moth:    { n: 'Glow moth', c: 5, r: 1, s: ['XX'], tags: ['pet', 'magic'], cd: 3.5, p: ['oXXo'], t: { act: 'Gain 1 Luck', dia: ['Every 2nd weapon trigger', 'Gain 1 Mana'] }, act: (B, S, it) => B.buff(S, 'luck', 1, it), dia: { on: weapon, go: (B, S, it) => { if (++it.n % 2 === 0) B.buff(S, 'mana', 1, it); } } },
   owl:     { n: 'Wise owl', c: 7, r: 2, s: ['X', 'X'], tags: ['pet', 'magic'], cd: 3.4, pay: ['mana', 3], p: ['oXo', '.X.'], t: { act: 'Spend 3 Mana: gain 1 Might and 1 Regen', dia: ['Magic item triggers', 'Heal 1'] }, act: (B, S, it) => { B.buff(S, 'might', 1, it); B.buff(S, 'regen', 1, it); }, dia: { on: timed(magic), go: (B, S, it) => B.heal(S, 1, it) } },
   orb:     { n: 'Storm orb', c: 8, r: 2, s: ['XX', 'XX'], tags: ['tool', 'magic'], cd: 3.2, pay: ['mana', 3], p: ['.**.', '*XX*', '*XX*'], t: { act: 'Spend 3 Mana: deal 14 damage', star: ['Each magic item', 'This orb deals +2 damage'] }, act: (B, S, it) => B.harm(S, 14 + it.add, it), star: { on: magic, go: (o, me) => { me.add += 2; } } },
   lantern: { n: 'Lantern', c: 4, r: 1, s: ['X', 'X'], tags: ['tool'], p: ['.*.', '*X*', '*X*'], t: { star: ['Weapons', '+15% critical chance'] }, star: { on: weapon, go: o => { o.crit += .15; } } },
@@ -341,7 +341,7 @@ function battle(a, b, seed) {
   let ev = [];
   const side = (o, i) => {
     const board0 = o.board;
-    const S = { i, hp: o.hp, max: o.hp, blk: 0, sta: 5, maxSta: 5, reg: 1, st: { might: 0, luck: 0, thorns: 0, regen: 0, poison: 0, chill: 0, mana: 0 }, magic: board0.some(p => ITEMS[p.k].tags.includes('magic')), its: [], bags: [], sum: {} };
+    const S = { i, hp: o.hp, max: o.hp, blk: 0, sta: 5, maxSta: 5, reg: .6, st: { might: 0, luck: 0, thorns: 0, regen: 0, poison: 0, chill: 0, mana: 0 }, magic: board0.some(p => ITEMS[p.k].tags.includes('magic')), its: [], bags: [], sum: {} };
     const by = {};
     // Items act from the top of the bag, then from the left, so the order never depends on which one moved last.
     const board = o.board.map(p => [Math.min(...cellsOf(p).map(([x, y]) => y * W + x)), p]).sort((p, q) => p[0] - q[0] || isBag(q[1]) - isBag(p[1])).map(e => e[1]);

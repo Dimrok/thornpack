@@ -37,6 +37,15 @@ const run = (a, b, seed) => { const B = E.battle(a, b, seed); let n = 0; while (
   const until = (a, b, sec) => { const B = E.battle(a, b, 3); while (!B.done && B.t < sec) B.step(); return B; };
   const bare = kit();
   assert(until(kit(['mint', 0, 0]), bare, 10).sides[1].st.chill === 2, 'chill lands');
+  { // the moth gives 1 Mana on every 2nd weapon trigger
+    const B = E.battle(kit(['knife', 0, 0], ['moth', 1, 0]), bare, 3); let hits = 0;
+    while (B.t < 10) for (const e of B.step()) if (e.e === 'act' && e.s === 0 && e.weapon) hits++;
+    assert(hits >= 4 && B.sides[0].st.mana === Math.floor(hits / 2), 'moth mana on every 2nd weapon trigger');
+  }
+  { // boots make stamina return 25% faster
+    const S = until(kit(['boots', 0, 0]), bare, .1).sides[0];
+    assert(Math.abs(S.reg - .6 * 1.25) < 1e-9 && S.maxSta === 6, 'boots: +1 max stamina, 25% faster');
+  }
   const slow = until(kit(['mint', 0, 0], ['mint', 1, 0], ['mint', 2, 0], ['mint', 3, 0]), kit(['berry', 0, 0]), 19).sides;
   assert(slow[1].st.chill === E.MAX_CHILL, 'chill has a cap');
   assert(until(kit(['puff', 0, 0]), bare, 19).sides[1].hp === 51, 'a single-use item acts one time');
