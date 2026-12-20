@@ -180,53 +180,65 @@ function remove(board, id) {
   const ids = new Set(gone.map(q => q.id).concat(id));
   return { board: board.filter(q => !ids.has(q.id)), out: gone };
 }
-// Pairs that share an edge: [piece, piece, midpoint x, midpoint y].
+// Pairs that share an edge: [piece, piece, midpoint x, midpoint y]. Sorted from the top, then from the left,
+// so the order depends on where pieces sit and never on which one moved last.
 function touching(board) {
   const m = layer(board, false), seen = new Set(), out = [];
-  for (const [c, p] of m) for (const d of [1, W]) {
-    if (d === 1 && c % W === W - 1) continue;
-    const q = m.get(c + d);
-    if (!q || q === p) continue;
+  for (let y = 0; y < H; y++) for (const d of [1, W]) for (let x = 0; x < (d === 1 ? W - 1 : W); x++) {
+    const c = y * W + x, p = m.get(c), q = m.get(c + d);
+    if (!p || !q || q === p) continue;
     const key = p.id < q.id ? p.id + '_' + q.id : q.id + '_' + p.id;
     if (seen.has(key)) continue;
     seen.add(key);
-    const x = c % W, y = Math.floor(c / W);
     out.push([p, q, x + (d === 1 ? 1 : .5), y + (d === 1 ? .5 : 1)]);
   }
   return out;
 }
 // Useful links, for the markers on the board and for opponents.
+// A merge link has `to`, the result, and `on`. An item combines one time per battle, so the first pair
+// takes it, and `on` is false for a later pair that needs the same item.
 function links(board) {
-  const out = [], as = p => ({ d: ITEMS[p.k] });
+  const out = [], as = p => ({ d: ITEMS[p.k] }), used = new Set();
   for (const [a, b, x, y] of touching(board)) {
-    if (recipe(a.k, b.k)) { out.push({ type: 'merge', x, y, a, b }); continue; }
+    const to = recipe(a.k, b.k);
+    if (to) {
+      const on = !used.has(a.id) && !used.has(b.id);
+      if (on) used.add(a.id).add(b.id);
+      out.push({ type: 'merge', x, y, a, b, to, on });
+      continue;
+    }
     const A = ITEMS[a.k].aura, Z = ITEMS[b.k].aura;
     if ((A && A.on(as(b))) || (Z && Z.on(as(a)))) out.push({ type: 'boost', x, y, a, b });
   }
   return out;
 }
-// Combine touching recipe pairs. Runs after each battle.
+// Combine the pairs that links() marks as `on`. Runs after each battle.
+// The result takes the place of the part with the same shape.
 function merge(board) {
   const made = [];
-  for (;;) {
-    const l = links(board).find(l => l.type === 'merge');
-    if (!l) return { board, made };
-    const to = recipe(l.a.k, l.b.k), main = ITEMS[l.a.k].s.join() === ITEMS[to].s.join() ? l.a : l.b, other = main === l.a ? l.b : l.a;
+  for (const { a, b, to, on } of links(board)) {
+    if (!on) continue;
+    const first = RECIPES.find(r => r[2] === to)[0] === a.k ? a : b, second = first === a ? b : a;
+    const main = ITEMS[first.k].s.join() === ITEMS[to].s.join() ? first : second, other = main === a ? b : a;
     board = board.filter(p => p.id !== other.id).map(p => p.id === main.id ? { ...p, k: to } : p);
     made.push(to);
   }
+  return { board, made };
 }
 
 /* ---------- economy ---------- */
 const maxHp = round => 30 + (round - 1) * 11;
 const income = round => round === 1 ? 10 : 8 + Math.min(4, Math.floor(round / 3));
-const sellPrice = k => Math.floor(ITEMS[k].c / 2);
+const sellPrice = k => Math.max(1, Math.floor(ITEMS[k].c / 2));
 const rerollCost = n => n < 4 ? 1 : 2;
 const pool = (bag, r) => Object.keys(ITEMS).filter(k => k !== 'pack' && !!ITEMS[k].bag === bag && ITEMS[k].r === r);
 const POOL = { i: [pool(false, 0), pool(false, 1), pool(false, 2)], b: [pool(true, 0), pool(true, 1)] };
-function rollShop(R, round) {
+// A reserved entry of the `old` shop keeps its slot, price and rotation.
+const held = e => !!e && !!e.held && !e.gone;
+function rollShop(R, round, old = []) {
   const epic = Math.min(.16, Math.max(0, (round - 2) * .025)), rare = Math.min(.45, .14 + round * .04);
-  return Array.from({ length: 5 }, () => {
+  return Array.from({ length: 5 }, (_, i) => {
+    if (held(old[i])) return old[i];
     const u = R(), bag = R() < .17;
     const k = bag ? pick(R, POOL.b[u < rare ? 1 : 0]) : pick(R, POOL.i[u < epic ? 2 : u < epic + rare ? 1 : 0]);
     const sale = R() < .1;
@@ -422,5 +434,5 @@ function opponent(seed, round, budget) {
   return { board, style: style.n, hp: maxHp(round), look: Math.floor(R() * 3), hue: Math.floor(R() * 4), name: pick(R, ['Bristle', 'Old Moss', 'Nettle', 'Pip', 'Sorrel', 'Burdock', 'Tansy', 'Quill', 'Fennel', 'Madder']) };
 }
 
-root.Engine = { W, H, CHILL, MAX_CHILL, MAX_WINS, LIVES, DT, FATIGUE, ITEMS, RECIPES, rng, shape, isBag, cellsOf, layer, check, place, remove, riders, carry, links, merge, recipe, maxHp, income, sellPrice, rerollCost, rollShop, starter, battle, opponent, bestSpot };
+root.Engine = { W, H, CHILL, MAX_CHILL, MAX_WINS, LIVES, DT, FATIGUE, ITEMS, RECIPES, rng, shape, isBag, cellsOf, layer, check, place, remove, riders, carry, links, merge, recipe, maxHp, income, sellPrice, rerollCost, rollShop, held, starter, battle, opponent, bestSpot };
 })(typeof module !== 'undefined' ? module.exports : window);

@@ -52,6 +52,7 @@ function newRun() {
   S.shop = shopRng(R => E.rollShop(R, 1));
   save();
 }
+const nextShop = () => shopRng(R => E.rollShop(R, S.round, S.shop));      // reserved items stay
 const foeSeed = () => Math.imul(S.seed ^ 0x9e3779b9, S.round * 2 + 1) | 0;
 function settle(won) {
   won ? S.wins++ : S.lives--;
@@ -66,7 +67,7 @@ function settle(won) {
   } else {
     pay = E.income(S.round) + S.board.filter(p => p.k === 'purse').length;
     S.gold += pay; S.rolls = 0; S.phase = 'shop';
-    S.shop = shopRng(R => E.rollShop(R, S.round));
+    S.shop = nextShop();
   }
   const end = { won, over, pay, made: m.made, wins: S.wins, lives: S.lives };
   if (over) S = null;
@@ -88,8 +89,9 @@ const help = () => veil(`<h2>How to play</h2><ol>
   <li><b>Buy:</b> drag an item from the shop into your bag. Items only work inside a bag.</li>
   <li><b>Inspect:</b> tap an item to read it. Tap it again to rotate it.</li>
   <li><b>Connect:</b> a gold star marks two items that help each other. A red plus marks two items that combine after the battle.</li>
-  <li><b>Combine:</b> tap ${ICON.mix} on an item to see what it can become.</li>
-  <li><b>Sell:</b> drag an item down onto the shop for half its price.</li>
+  <li><b>Combine:</b> tap ${ICON.mix} on an item to see what it can become. Each item combines once per battle. If pairs compete, the highest pair goes first, then the leftmost. A gray plus has to wait.</li>
+  <li><b>Reserve:</b> tap a shop item, then Reserve. It stays until you buy it or release it.</li>
+  <li><b>Sell:</b> drag an item down onto the shop for half its price, at least 1 gold.</li>
   <li><b>Fight:</b> items act on their own. Weapons use stamina, so too many will slow you down.</li>
   <li><b>Chill:</b> each stack slows all items of that fighter by ${Math.round(E.CHILL * 100)}%.</li>
   <li><b>Win:</b> reach ${E.MAX_WINS} wins before you lose ${E.LIVES} hearts.</li></ol><p>While dragging, tap with a second finger to rotate. On a keyboard, press R.</p><div class="acts"><button class="go" data-do="close">Got it</button></div>`);
@@ -108,7 +110,7 @@ function boardHtml(board) {
   s += order.map(p => `<div class="pc ${E.isBag(p) ? 'bag' : 'item'}${sel && sel.id === p.id ? ' sel' : ''}" data-id="${p.id}" style="${pcBox(p, cell)}">${piece(p.k, p.r, cell)}</div>`).join('');
   return s + `<div id="marks">${marks(board)}</div><div id="hints"></div>`;
 }
-const marks = b => E.links(b).map(l => `<div class="mark ${l.type}" style="left:${l.x * cell}px;top:${l.y * cell}px">${l.type === 'merge' ? '+' : '★'}</div>`).join('');
+const marks = b => E.links(b).map(l => `<div class="mark ${l.type}${l.on === false ? ' wait' : ''}" style="left:${l.x * cell}px;top:${l.y * cell}px">${l.type === 'merge' ? '+' : '★'}</div>`).join('');
 
 function showShop() {
   fight = null;
@@ -118,15 +120,15 @@ function showShop() {
     <span aria-label="${S.wins} of ${E.MAX_WINS} wins">${ICON.cup} ${S.wins}/${E.MAX_WINS}</span><span>Round ${S.round}</span><span class="gold">${ICON.coin} ${S.gold}</span><button data-do="menu" aria-label="Menu"><svg class="ic" viewBox="0 0 20 20"><path d="M2 4h16M2 10h16M2 16h16" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg></button></div>
   <div class="grow"><div id="board" class="${bagMode ? 'bagmode' : ''}" style="width:${W * cell}px;height:${H * cell}px">${boardHtml(S.board)}</div></div>
   <div id="low"><div id="stash">${S.stash.length ? S.stash.map(p => `<div class="tile" data-g="s:${p.id}">${fitArt(p.k, p.r, Math.min(48, (app.clientWidth - 36) / S.stash.length - 6), 48, 26)}</div>`).join('') : '<p>Stash: drop spare items here. They do not fight.</p>'}</div>
-    <div id="shop" style="--card:${cardH}px">${S.shop.map((e, i) => e.gone ? '<div class="card sold"></div>' : `<div class="card r${ITEMS[e.k].r}${e.price > S.gold ? ' poor' : ''}" data-g="m:${i}">${e.sale ? '<i>Sale</i>' : ''}<div class="art" style="left:4px;top:4px">${fitArt(e.k, e.r, cw - 8, cardH - 34, 40)}</div><b>${ICON.coin} ${e.price}</b></div>`).join('')}</div>
-    <div class="foot"><button class="flat" data-do="roll" ${S.gold < cost ? 'disabled' : ''} aria-label="New shop items for ${cost} gold">${ICON.turn} ${cost} ${ICON.coin}</button><button class="${bagMode ? 'on' : 'flat'}" data-do="bags" aria-pressed="${bagMode}">Move bags</button><button class="go" data-do="fight">Fight</button></div>
+    <div id="shop" style="--card:${cardH}px">${S.shop.map((e, i) => e.gone ? '<div class="card sold"></div>' : `<div class="card r${ITEMS[e.k].r}${e.price > S.gold ? ' poor' : ''}${e.held ? ' held' : ''}" data-g="m:${i}">${e.held ? `<em aria-label="Reserved">${ICON.lock}</em>` : ''}${e.sale ? '<i>Sale</i>' : ''}<div class="art" style="left:4px;top:4px">${fitArt(e.k, e.r, cw - 8, cardH - 34, 40)}</div><b>${ICON.coin} ${e.price}</b></div>`).join('')}</div>
+    <div class="foot"><button class="flat" data-do="roll" ${S.gold < cost || S.shop.every(E.held) ? 'disabled' : ''} aria-label="New shop items for ${cost} gold">${ICON.turn} ${cost} ${ICON.coin}</button><button class="${bagMode ? 'on' : 'flat'}" data-do="bags" aria-pressed="${bagMode}">Move bags</button><button class="go" data-do="fight">Fight</button></div>
     <div id="sellzone"></div>${sel ? sheetHtml() : ''}</div>`;
 }
 
 /* ---------- item sheet ---------- */
 // A source is where a piece comes from: {from: 'b' board, 's' stash, 'm' shop, id or i}.
 function find(src) {
-  if (src.from === 'm') { const e = S.shop[src.i]; return e && !e.gone ? { id: -1, k: e.k, r: e.r, price: e.price } : null; }
+  if (src.from === 'm') { const e = S.shop[src.i]; return e && !e.gone ? { id: -1, k: e.k, r: e.r, price: e.price, held: e.held } : null; }
   return (src.from === 'b' ? S.board : S.stash).find(p => p.id === src.id) || null;
 }
 // One row per trigger: [css class, label, text]. Labels match the hooks in engine.js.
@@ -158,11 +160,20 @@ function mixPages(k) {
 }
 const mixTitle = (k, i) => { const all = mixes(k); return all[0][2] === k ? 'Made from' : all.length > 1 ? `Combination ${i + 1} of ${all.length}` : 'Combination'; };
 // The item card, shared by the shop sheet and the battle view.
-function itemCard(k, r, acts, grab = '') {
+function itemCard(k, r, acts, grab = '', note = '') {
   const d = ITEMS[k], n = mixes(k).length;
   return `<header><div class="pic r${d.r}" ${grab}>${fitArt(k, r, 72, 72, 28)}</div><div class="name"><h2>${d.n}</h2><p class="kind">${RARITY[d.r]} ${d.tags.filter(t => t !== 'ranged').join(', ')}</p></div>
     ${n ? `<button class="mixer" data-do="mix" aria-pressed="false" aria-label="Combinations: ${n}">${ICON.mix}${n > 1 ? `<em>${n}</em>` : ''}</button>` : ''}</header>
-    <div class="info">${fxRows(k)}</div>${n ? `<div class="mixes" data-k="${k}" hidden>${mixPages(k)}</div>` : ''}<div class="acts">${acts}</div>`;
+    <div class="info">${fxRows(k)}${note}</div>${n ? `<div class="mixes" data-k="${k}" hidden>${mixPages(k)}</div>` : ''}<div class="acts">${acts}</div>`;
+}
+// What happens to a packed item after the next battle: it combines, or it waits because its partner is taken.
+function nextMix(p) {
+  const all = E.links(S.board).filter(l => l.type === 'merge'), of = (q, on) => all.find(l => l.on === on && (l.a.id === q.id || l.b.id === q.id));
+  const other = (l, q) => l.a.id === q.id ? l.b : l.a, name = q => `<b>${ITEMS[q.k || q].n}</b>`, go = of(p, true), wait = of(p, false);
+  if (go) return `<p class="next">${ICON.mix}<span>Becomes ${name(go.to)}, with ${name(other(go, p))}</span></p>`;
+  if (!wait) return '';
+  const q = other(wait, p);
+  return `<p class="next wait">${ICON.mix}<span>Must wait: ${name(q)} combines with ${other(of(q, true), q).k === p.k ? 'another ' : ''}${name(other(of(q, true), q))} first</span></p>`;
 }
 function toggleMix(btn) {
   const box = $('.mixes'), open = box.hidden;
@@ -179,9 +190,9 @@ function sheetHtml() {
   if (!p) { sel = null; return ''; }
   const g = sel.from === 'm' ? `m:${sel.i}` : `${sel.from}:${p.id}`, main = p.k === 'pack';
   const acts = [`<button data-do="turn">${ICON.turn} Rotate</button>`];
-  if (sel.from === 'm') acts.push(`<button class="go" data-do="buy">Buy to stash ${ICON.coin} ${p.price}</button>`);
+  if (sel.from === 'm') acts.push(`<button class="${p.held ? 'on' : ''}" data-do="hold" aria-pressed="${!!p.held}">${ICON.lock} ${p.held ? 'Release' : 'Reserve'}</button>`, `<button class="go" data-do="buy">Buy ${ICON.coin} ${p.price}</button>`);
   else if (!main) { if (sel.from === 'b') acts.push('<button data-do="stow">Stash</button>'); acts.push(`<button data-do="sell">Sell ${ICON.coin} ${E.sellPrice(p.k)}</button>`); }
-  return `<section class="sheet"><button class="x" data-do="unsel" aria-label="Close">×</button>${itemCard(p.k, p.r, acts.join(''), `data-g="${g}"`)}</section>`;
+  return `<section class="sheet"><button class="x" data-do="unsel" aria-label="Close">×</button>${itemCard(p.k, p.r, acts.join(''), `data-g="${g}"`, sel.from === 'b' ? nextMix(p) : '')}</section>`;
 }
 const select = src => { sel = src; showShop(); };
 
@@ -220,6 +231,11 @@ function stow(src) {
   if (src.from === 'm') { if (!pay(src)) return; S.stash.push({ id: S.nid++, k: p.k, r: p.r }); }
   else if (src.from === 'b') { const res = E.remove(S.board, p.id); S.board = res.board; S.stash.push({ id: p.id, k: p.k, r: p.r }, ...res.out); }
   sel = null; sfx.drop(); save(); showShop();
+}
+function hold(src) {
+  const e = S.shop[src.i];
+  e.held = !e.held; sel = null; sfx.pick(); save(); showShop();
+  toast(e.held ? `${ITEMS[e.k].n} reserved. It stays when the shop changes.` : `${ITEMS[e.k].n} released.`);
 }
 function pay(src) {
   const e = S.shop[src.i];
@@ -428,11 +444,11 @@ const DO = {
   shop: () => showShop(), title: showTitle, help, menu,
   close: () => $('.veil')?.remove(),
   sound: () => { pref.sound = !pref.sound; savePref(); menu(); sfx.pick(); },
-  roll: () => { const c = E.rerollCost(S.rolls); if (S.gold < c) return; S.gold -= c; S.rolls++; S.shop = shopRng(R => E.rollShop(R, S.round)); sel = null; sfx.turn(); save(); showShop(); },
+  roll: () => { const c = E.rerollCost(S.rolls); if (S.gold < c || S.shop.every(E.held)) return; S.gold -= c; S.rolls++; S.shop = nextShop(); sel = null; sfx.turn(); save(); showShop(); },
   bags: () => { bagMode = !bagMode; sel = null; showShop(); if (bagMode) toast('Drag a bag. Its items travel with it.'); },
   mix: toggleMix, mixPrev: () => turnPage(-1), mixNext: () => turnPage(1),
   fight: startFight, turn: turnSelected, unsel: () => select(null),
-  buy: () => stow(sel), stow: () => stow(sel), sell: () => sell(sel),
+  hold: () => hold(sel), buy: () => stow(sel), stow: () => stow(sel), sell: () => sell(sel),
   speed: () => { pref.speed = pref.speed === 1 ? 2 : pref.speed === 2 ? 4 : 1; savePref(); $('#speed').textContent = `Speed ${pref.speed}x`; },
   pause: () => { if (!fight) return; fight.paused = !fight.paused; $('#pause').textContent = fight.paused ? 'Resume' : 'Pause'; },
   skip: () => { if (!fight) return; fight.paused = true; while (!fight.B.done) fight.B.step(); paint(); finish(); },

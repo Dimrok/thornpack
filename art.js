@@ -117,6 +117,7 @@ const ICON = {
   mix: ic('<path d="M2.500 1.500L10 8.500l7.500-7M10 8.500V18M4.500 13L10 18.500l5.500-5.500" fill="none" stroke="currentColor" stroke-width="2.800" stroke-linecap="round" stroke-linejoin="round"/>'),
   left: ic('<path d="M13 3L6 10l7 7" fill="none" stroke="currentColor" stroke-width="3.500" stroke-linecap="round" stroke-linejoin="round"/>'),
   right: ic('<path d="M7 3l7 7l-7 7" fill="none" stroke="currentColor" stroke-width="3.500" stroke-linecap="round" stroke-linejoin="round"/>'),
+  lock: ic('<path d="M6 9V6a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2.800"/><rect x="3" y="8.500" width="14" height="10" rx="2.500" fill="currentColor"/>'),
   turn: ic('<path d="M15.500 5.500A7 7 0 1 0 17 11" fill="none" stroke="currentColor" stroke-width="2.500" stroke-linecap="round"/><path d="M17.500 1.500v6h-6z" fill="currentColor"/>'),
 };
 

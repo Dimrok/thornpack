@@ -49,6 +49,28 @@ const run = (a, b, seed) => { const B = E.battle(a, b, seed); let n = 0; while (
   const belt = kit(); belt.board.push({ id: 9, k: 'belt', r: 1, x: 5, y: 0 });
   assert(until(belt, bare, .1).sides[0].maxSta === 6, 'the belt adds stamina');
   for (const k in E.ITEMS) { const d = E.ITEMS[k]; assert(d.n && d.tags.length && d.c >= 0 && (d.bag || d.r === 3 || d.c), k); for (const [a, b, to] of E.RECIPES) assert(E.ITEMS[a] && E.ITEMS[b] && E.ITEMS[to].r === 3 && [a, b].some(q => E.ITEMS[q].s.join() === E.ITEMS[to].s.join()), 'recipe ' + to); }
+  // Merges depend on where items sit, never on the order of the list. Each item combines one time.
+  const pile = (...ks) => ks.map(([k, x, y, r = 0], i) => ({ id: 10 + i, k, x, y, r })).concat({ id: 1, k: 'pack', r: 0, x: 0, y: 0 }, { id: 2, k: 'pack', r: 0, x: 0, y: 3 });
+  const R = E.rng(4), mix = a => a.map(v => [R(), v]).sort((p, q) => p[0] - q[0]).map(v => v[1]);
+  const look = b => { const m = E.merge(b); return JSON.stringify([m.made, m.board.map(p => [p.id, p.k, p.x, p.y]).sort((p, q) => p[0] - q[0]), E.links(b).map(l => [l.type, l.x, l.y, l.on])]); };
+  const cases = [
+    [pile(['berry', 0, 0], ['honey', 1, 0], ['tonic', 2, 0]), ['jam'], 1],      // honey goes left first
+    [pile(['tonic', 0, 0], ['honey', 1, 0], ['berry', 2, 0]), ['elixir'], 1],
+    [pile(['cap', 0, 1], ['knife', 1, 0], ['cap', 1, 2]), ['venom'], 1],        // one knife, two caps
+    [pile(['knife', 0, 0], ['cap', 1, 0], ['puff', 2, 0], ['cap', 2, 1]), ['venom', 'spore'], 1],      // the waiting puff takes the next cap
+  ];
+  for (const [b, made, waits] of cases) {
+    assert.deepStrictEqual(E.merge(b).made, made);
+    assert.equal(E.links(b).filter(l => l.on === false).length, waits, made.join());
+    for (let i = 0; i < 40; i++) assert.equal(look(mix(b)), look(b), 'list order changes nothing');
+  }
+  for (let s = 0; s < 300; s++) { const { board } = E.opponent(s, 2 + s % 12), on = E.links(board).filter(l => l.on); assert.equal(look(mix(board)), look(board)); assert.deepStrictEqual(E.merge(board).made, on.map(l => l.to), 'the red marks are the merges'); }
+  assert(!E.RECIPES.some(r => E.ITEMS[r[0]].r === 3 || E.ITEMS[r[1]].r === 3), 'a combined item is never a part, so one pass is enough');
+  // Reserved shop items stay. Bought ones do not.
+  const s1 = E.rollShop(R, 3); s1[1].held = true; s1[3].held = true; s1[3].gone = true; s1[1].r = 2;
+  const s2 = E.rollShop(R, 4, s1);
+  assert(s2.length === 5 && s2[1] === s1[1] && s2[3] !== s1[3] && !s2[3].gone && !s2[3].held && s2[0] !== s1[0], 'reserve');
+  for (const k in E.ITEMS) if (k !== 'pack') assert(E.sellPrice(k) >= 1 && E.sellPrice(k) <= Math.ceil(E.ITEMS[k].c / 2), k + ': sells for at least 1, never at a profit');
   // Every effect has a line on the card, and every line has an effect.
   for (const k in E.ITEMS) { const d = E.ITEMS[k]; for (const [hook, line] of [['start', 'start'], ['act', 'act'], ['hit', 'hit'], ['guard', 'guard'], ['low', 'low'], ['thirst', 'thirst'], ['ward', 'ward'], ['aura', 'touch'], ['inside', 'inside']]) assert(!d[hook] === !d.t[line], `${k}: ${hook} and its text`); }
   assert(new Set(E.RECIPES.map(r => r.slice(0, 2).sort().join())).size === E.RECIPES.length, 'each pair makes one item');
