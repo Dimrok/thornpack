@@ -88,8 +88,9 @@ function veil(html) { $('.veil')?.remove(); app.insertAdjacentHTML('beforeend', 
 const help = () => veil(`<h2>How to play</h2><ol>
   <li><b>Buy:</b> drag an item from the shop into your bag. Items only work inside a bag.</li>
   <li><b>Inspect:</b> tap an item to read it. Tap it again to rotate it.</li>
-  <li><b>Connect:</b> a gold star marks two items that help each other. A red plus marks two items that combine after the battle.</li>
-  <li><b>Combine:</b> tap ${ICON.mix} on an item to see what it can become. Each item combines once per battle. If pairs compete, the highest pair goes first, then the leftmost. A gray plus has to wait.</li>
+  <li><b>Slots:</b> tap or drag an item to see the slots around it. They turn with the item.<br><span class="lg star">${ICON.star}</span> Star: a steady bonus while the right item is in the slot.<br><span class="lg dia">${ICON.dia}</span> Diamond: acts each time the item in the slot triggers.</li>
+  <li><b>Mana:</b> ${ICON.mana} some items make Mana, others spend it. If there is not enough, a weapon strikes without its bonus and other items wait.</li>
+  <li><b>Combine:</b> a red plus marks two touching items that combine after the battle. Tap ${ICON.mix} on an item to see what it can become. Each item combines once per battle. If pairs compete, the highest pair goes first, then the leftmost. A gray plus has to wait.</li>
   <li><b>Reserve:</b> tap a shop item, then Reserve. It stays until you buy it or release it.</li>
   <li><b>Sell:</b> drag an item down onto the shop for half its price, at least 1 gold.</li>
   <li><b>Fight:</b> items act on their own. Weapons use stamina, so too many will slow you down.</li>
@@ -108,9 +109,24 @@ function boardHtml(board) {
   let s = '';
   for (let i = 0; i < W * H; i++) s += `<div class="slot" style="left:${(i % W) * cell + 3}px;top:${Math.floor(i / W) * cell + 3}px;width:${cell - 6}px;height:${cell - 6}px"></div>`;
   s += order.map(p => `<div class="pc ${E.isBag(p) ? 'bag' : 'item'}${sel && sel.id === p.id ? ' sel' : ''}" data-id="${p.id}" style="${pcBox(p, cell)}">${piece(p.k, p.r, cell)}</div>`).join('');
-  return s + `<div id="marks">${marks(board)}</div><div id="hints"></div>`;
+  return s + `<div id="marks">${marks(board, sel && find(sel))}</div><div id="hints"></div>`;
 }
-const marks = b => E.links(b).map(l => `<div class="mark ${l.type}${l.on === false ? ' wait' : ''}" style="left:${l.x * cell}px;top:${l.y * cell}px">${l.type === 'merge' ? '+' : '★'}</div>`).join('');
+// Marks on the board: a plus for pairs that combine, and a small star or diamond for each slot that works.
+// `focus` is the selected or dragged piece. It shows all its slots, and the free slots of other items that want it.
+function marks(board, focus) {
+  const pairs = E.links(board), bags = E.layer(board, true), at = (x, y) => `left:${(x * cell).toFixed(1)}px;top:${(y * cell).toFixed(1)}px`;
+  const big = (a, cls) => `<div class="aim ${a.t}${cls}" style="${at(a.x + .5, a.y + .5)};font-size:${(cell * .58).toFixed(1)}px">${ICON[a.t]}</div>`;
+  let s = '', top = '';
+  for (const a of E.aims(board)) {
+    if (focus && a.p.id === focus.id) top += big(a, a.on ? ' on' : '');
+    else if (a.first) {      // on the border between the slot and its owner, beside a plus if there is one
+      const side = v => Math.max(-1, Math.min(1, v)), far = ([x, y]) => Math.hypot(x - a.x, y - a.y), [ox, oy] = E.cellsOf(a.p).reduce((m, c) => far(c) < far(m) ? c : m);
+      const dx = side(ox - a.x), dy = side(oy - a.y), off = pairs.some(l => [l.a.id, l.b.id].includes(a.p.id) && [l.a.id, l.b.id].includes(a.q.id)) ? .36 : 0;
+      s += `<div class="mark ${a.t}" style="${at(a.x + .5 + dx * .42 - (dx ? 0 : off), a.y + .5 + dy * .42 - (dy ? 0 : off))}">${a.t === 'star' ? '★' : '◆'}</div>`;
+    } else if (focus && !a.q && bags.has(a.y * W + a.x) && E.fits(a.p.k, a.t, focus.k)) top += big(a, ' want');
+  }
+  return s + pairs.map(l => `<div class="mark merge${l.on ? '' : ' wait'}" style="${at(l.x, l.y)}">+</div>`).join('') + top;
+}
 
 function showShop() {
   fight = null;
@@ -132,22 +148,24 @@ function find(src) {
   return (src.from === 'b' ? S.board : S.stash).find(p => p.id === src.id) || null;
 }
 // One row per trigger: [css class, label, text]. Labels match the hooks in engine.js.
-const WHEN = { start: 'Start of combat', hit: 'On hit', guard: 'A weapon hits you', ward: 'Always', low: 'Below half health, once', thirst: 'Out of stamina, once', always: 'Always' };
+const WHEN = { start: 'Start of combat', hit: 'On hit', guard: 'A weapon hits you', ward: 'Always', low: 'Below half health, once', thirst: 'Out of stamina, once', dry: 'Out of Mana, once', always: 'Always' };
 function effects(k) {
   const d = ITEMS[k], out = [], clock = d.cd && (d.once ? `After ${d.cd}s, once` : `Every ${d.cd}s`);
   const row = (key, cls, label) => { const v = d.t[key]; if (v) out.push(Array.isArray(v) ? [cls, ...v] : [cls, label || WHEN[key], v]); };
   row('start', 'start');
   if (d.w) out.push(['every', clock, `Deal ${d.w.d[0]} to ${d.w.d[1]} damage<br>${d.w.sta ? `Costs ${d.w.sta} stamina` : 'Costs no stamina'}`]);
   row('act', 'every', clock);
-  row('hit', 'hit'); row('touch', 'touch'); row('inside', 'touch'); row('guard', 'hit'); row('low', 'once'); row('thirst', 'once'); row('ward', '');
+  row('hit', 'hit');
+  for (const t of ['star', 'dia']) if (d[t]) out.push([t, `${ICON[t]}<span>${d.t[t][0]}</span>`, d.t[t][1]]);
+  row('inside', 'star'); row('guard', 'hit'); row('low', 'once'); row('thirst', 'once'); row('dry', 'once'); row('ward', '');
   if (d.w && d.w.ranged) out.push(['', 'Ranged', 'Ignores Thorns']);
   if (d.crit) out.push(['', 'Always', `+${Math.round(d.crit * 100)}% critical chance`]);
   row('always', '');
   return out;
 }
-const WORD = { Block: 'block', Might: 'might', Luck: 'luck', Thorns: 'thorns', Regen: 'regen', Poison: 'poison', Chill: 'chill', stamina: 'bolt', gold: 'coin' };
+const WORD = { Block: 'block', Might: 'might', Luck: 'luck', Thorns: 'thorns', Regen: 'regen', Poison: 'poison', Chill: 'chill', Mana: 'mana', stamina: 'bolt', gold: 'coin' };
 // Bold numbers, and an icon with each status word. The number stays on the same line as its word.
-const rich = s => s.replace(/([+]?\d[\d.]*(?:%| to \d+)?)?( ?)\b(Block|Might|Luck|Thorns|Regen|Poison|Chill|stamina|gold)?\b/g, (all, n, gap, w) => !n && !w ? all : w ? `${n ? '' : gap}<span class="kw">${ICON[WORD[w]]}${n ? `<b>${n}</b> ` : ''}${w}</span>` : `<b>${n}</b>${gap}`);
+const rich = s => s.replace(/([+]?\d[\d.]*(?:%| to \d+)?)?( ?)\b(Block|Might|Luck|Thorns|Regen|Poison|Chill|Mana|stamina|gold)?\b/g, (all, n, gap, w) => !n && !w ? all : w ? `${n ? '' : gap}<span class="kw">${ICON[WORD[w]]}${n ? `<b>${n}</b> ` : ''}${w}</span>` : `<b>${n}</b>${gap}`);
 const fxRows = k => `<dl class="fx">${effects(k).map(([cls, label, text]) => `<div class="${cls}"><dt>${label}</dt><dd>${rich(text)}</dd></div>`).join('')}</dl>`;
 // Every combination this item takes part in, with the item itself first. A combined item shows how it is made.
 const mixes = k => E.RECIPES.filter(q => q.includes(k)).map(q => q[1] === k ? [q[1], q[0], q[2]] : q);
@@ -159,16 +177,25 @@ function mixPages(k) {
     <p class="kind">Place them side by side to combine.</p>`;
 }
 const mixTitle = (k, i) => { const all = mixes(k); return all[0][2] === k ? 'Made from' : all.length > 1 ? `Combination ${i + 1} of ${all.length}` : 'Combination'; };
+// An item with its slots around it, centred in a w by h box.
+function slotArt(k, r, w, h, max) {
+  const sl = E.slots(k, r), s = E.shape(k, r);
+  if (!sl.length) return fitArt(k, r, w, h, max);
+  const xs = sl.map(c => c[0]), ys = sl.map(c => c[1]), x0 = Math.min(0, ...xs), y0 = Math.min(0, ...ys), bw = Math.max(s.w - 1, ...xs) - x0 + 1, bh = Math.max(s.h - 1, ...ys) - y0 + 1;
+  const c = Math.min(w / bw, h / bh, max), ox = (w - bw * c) / 2 - x0 * c, oy = (h - bh * c) / 2 - y0 * c;
+  return `<div class="art" style="left:${ox}px;top:${oy}px;width:${s.w * c}px;height:${s.h * c}px">${piece(k, r, c)}</div>`
+    + sl.map(([x, y, t]) => `<span class="aim on ${t}" style="left:${ox + (x + .5) * c}px;top:${oy + (y + .5) * c}px;font-size:${c * .72}px">${ICON[t]}</span>`).join('');
+}
 // The item card, shared by the shop sheet and the battle view.
 function itemCard(k, r, acts, grab = '', note = '') {
   const d = ITEMS[k], n = mixes(k).length;
-  return `<header><div class="pic r${d.r}" ${grab}>${fitArt(k, r, 72, 72, 28)}</div><div class="name"><h2>${d.n}</h2><p class="kind">${RARITY[d.r]} ${d.tags.filter(t => t !== 'ranged').join(', ')}</p></div>
+  return `<header><div class="pic r${d.r}${d.p ? ' wide' : ''}" ${grab}>${d.p ? slotArt(k, r, 82, 82, 24) : fitArt(k, r, 72, 72, 28)}</div><div class="name"><h2>${d.n}</h2><p class="kind">${RARITY[d.r]} ${d.tags.filter(t => t !== 'ranged').join(', ')}</p></div>
     ${n ? `<button class="mixer" data-do="mix" aria-pressed="false" aria-label="Combinations: ${n}">${ICON.mix}${n > 1 ? `<em>${n}</em>` : ''}</button>` : ''}</header>
     <div class="info">${fxRows(k)}${note}</div>${n ? `<div class="mixes" data-k="${k}" hidden>${mixPages(k)}</div>` : ''}<div class="acts">${acts}</div>`;
 }
 // What happens to a packed item after the next battle: it combines, or it waits because its partner is taken.
 function nextMix(p) {
-  const all = E.links(S.board).filter(l => l.type === 'merge'), of = (q, on) => all.find(l => l.on === on && (l.a.id === q.id || l.b.id === q.id));
+  const all = E.links(S.board), of = (q, on) => all.find(l => l.on === on && (l.a.id === q.id || l.b.id === q.id));
   const other = (l, q) => l.a.id === q.id ? l.b : l.a, name = q => `<b>${ITEMS[q.k || q].n}</b>`, go = of(p, true), wait = of(p, false);
   if (go) return `<p class="next">${ICON.mix}<span>Becomes ${name(go.to)}, with ${name(other(go, p))}</span></p>`;
   if (!wait) return '';
@@ -308,7 +335,8 @@ function moveDrag() {
   floater.style.transform = `translate(${left}px,${top}px)`;
   const b = $('#board').getBoundingClientRect(), st = $('#stash').getBoundingClientRect();
   drag.zone = null; drag.fit = null;
-  let hint = '', after = S.board;
+  const gone = new Set([drag.p, ...drag.riders].map(q => q.id));
+  let hint = '', after = S.board.filter(q => !gone.has(q.id));
   if (cy < b.bottom + 4 && cx > b.left - cell / 2 && cx < b.right + cell / 2 && cy > b.top - cell) {
     drag.zone = 'board';
     const fx = (left - b.left) / cell, fy = (top - b.top) / cell, near = [];
@@ -324,7 +352,7 @@ function moveDrag() {
   } else if (cy >= b.bottom + 4) drag.zone = cy < st.bottom + 4 ? 'stash' : 'shop';
   app.classList.toggle('over', drag.zone === 'shop');
   const key = hint + drag.zone;
-  if (key !== drag.key) { drag.key = key; $('#hints').innerHTML = hint; $('#marks').innerHTML = marks(after); $('#stash').style.boxShadow = drag.zone === 'stash' ? '0 0 0 3px var(--gold)' : ''; }
+  if (key !== drag.key) { drag.key = key; $('#hints').innerHTML = hint; $('#marks').innerHTML = marks(after, drag.p); $('#stash').style.boxShadow = drag.zone === 'stash' ? '0 0 0 3px var(--gold)' : ''; }
 }
 function endDrag() { drag = null; floater.innerHTML = ''; app.classList.remove('selling', 'over'); if (S && $('#board')) showShop(); }
 function dropDrag() {
@@ -363,13 +391,14 @@ function miniPack(board, i, box) {
 function showFight() {
   const foe = E.opponent(foeSeed(), S.round), me = { board: S.board, hp: E.maxHp(S.round) };
   const boxW = (app.clientWidth - 30) / 2, boxH = Math.max(110, Math.min(app.clientHeight * .33, 240));
-  const side = (cls, name, i) => `<div class="${cls}"><b>${name}</b><div class="hp"><i id="hp${i}"></i><span id="hn${i}"></span></div><div class="sta"><i id="st${i}"></i></div><div class="chips" id="ch${i}"></div></div>`;
+  const side = (cls, name, i) => `<div class="${cls}"><b>${name}</b><div class="hp"><i id="hp${i}"></i><span id="hn${i}"></span></div><div class="res"><div class="sta"><i id="st${i}"></i></div><span class="mana" id="mn${i}" hidden></span></div><div class="chips" id="ch${i}"></div></div>`;
   app.innerHTML = `<div class="bar"><span>Round ${S.round}</span><span>${ICON.cup} ${S.wins}/${E.MAX_WINS}</span><span class="lives">${ICON.heart.repeat(S.lives)}</span></div>
     <div class="who">${side('you', 'You', 0)}${side('them', `${foe.name}, ${foe.style.toLowerCase()} build`, 1)}</div>
     <div id="arena">${scene()}<div class="fighter" id="f0">${person(0, 0)}</div><div class="fighter" id="f1">${person(foe.look, foe.look ? foe.hue : 1 + foe.hue % 3)}</div><div id="clock"></div></div>
     <div class="packs"><div>${miniPack(S.board, 0, { w: boxW, h: boxH })}</div><div>${miniPack(foe.board, 1, { w: boxW, h: boxH })}</div></div>
     <div class="foot" style="margin-top:auto"><button class="flat" data-do="speed" id="speed">Speed ${pref.speed}x</button><button class="flat" data-do="pause" id="pause">Pause</button><button style="flex:1" data-do="skip">Skip to result</button></div>`;
   fight = { B: E.battle(me, foe, foeSeed() ^ 77), acc: -.9, last: performance.now(), paused: false, foe };
+  for (const s of fight.B.sides) $('#mn' + s.i).hidden = !s.magic;
   fight.fills = [0, 1].map(i => fight.B.sides[i].its.filter(it => it.d.cd).map(it => [it, document.querySelector(`#p${i}_${it.id} .fill`)]));
   paint();
   requestAnimationFrame(frame);
@@ -414,8 +443,9 @@ function paint() {
     $('#hp' + i).style.transform = `scaleX(${f})`;
     $('#hn' + i).textContent = `${Math.max(0, Math.ceil(S2.hp))} / ${S2.max}`;
     $('#st' + i).style.transform = `scaleX(${S2.sta / S2.maxSta})`;
-    const chips = (S2.blk ? `<span>${ICON.block}${S2.blk}</span>` : '') + Object.entries(S2.st).filter(([, n]) => n).map(([k, n]) => `<span>${ICON[k]}${n}</span>`).join('');
+    const chips = (S2.blk ? `<span>${ICON.block}${S2.blk}</span>` : '') + Object.entries(S2.st).filter(([k, n]) => n && k !== 'mana').map(([k, n]) => `<span>${ICON[k]}${n}</span>`).join('');
     const c = $('#ch' + i); if (c.dataset.v !== chips) { c.dataset.v = chips; c.innerHTML = chips; }
+    const mn = $('#mn' + i); if (S2.magic && mn.dataset.v !== '' + S2.st.mana) { mn.dataset.v = S2.st.mana; mn.innerHTML = ICON.mana + S2.st.mana; }
     for (const [it, el] of fills[i]) el.style.clipPath = `inset(${(100 * (1 - it.p / it.d.cd)).toFixed(0)}% 0 0 0)`;
   }
   $('#clock').textContent = acc < 0 && !B.t ? `${foe.name} wants a fight` : B.t >= E.FATIGUE ? `${B.t.toFixed(0)}s, both are tiring` : `${B.t.toFixed(0)}s`;

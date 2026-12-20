@@ -45,14 +45,14 @@ const run = (a, b, seed) => { const B = E.battle(a, b, seed); let n = 0; while (
   const th = until(kit(['magpie', 0, 0]), kit(['sprig', 0, 0]), 4).sides;
   assert(th[0].st.thorns === 1 && th[1].st.thorns === 1, 'the magpie steals');
   const dry = until(kit(['hatchet', 0, 0], ['hatchet', 2, 0], ['hatchet', 0, 3], ['hatchet', 2, 3], ['water', 3, 2]), { ...bare, hp: 900 }, 15).sides[0];
-  assert(dry.its[4].used, 'spring water answers low stamina');
+  assert(dry.its.find(i => i.k === 'water').used, 'spring water answers low stamina');
   const belt = kit(); belt.board.push({ id: 9, k: 'belt', r: 1, x: 5, y: 0 });
   assert(until(belt, bare, .1).sides[0].maxSta === 6, 'the belt adds stamina');
   for (const k in E.ITEMS) { const d = E.ITEMS[k]; assert(d.n && d.tags.length && d.c >= 0 && (d.bag || d.r === 3 || d.c), k); for (const [a, b, to] of E.RECIPES) assert(E.ITEMS[a] && E.ITEMS[b] && E.ITEMS[to].r === 3 && [a, b].some(q => E.ITEMS[q].s.join() === E.ITEMS[to].s.join()), 'recipe ' + to); }
   // Merges depend on where items sit, never on the order of the list. Each item combines one time.
   const pile = (...ks) => ks.map(([k, x, y, r = 0], i) => ({ id: 10 + i, k, x, y, r })).concat({ id: 1, k: 'pack', r: 0, x: 0, y: 0 }, { id: 2, k: 'pack', r: 0, x: 0, y: 3 });
   const R = E.rng(4), mix = a => a.map(v => [R(), v]).sort((p, q) => p[0] - q[0]).map(v => v[1]);
-  const look = b => { const m = E.merge(b); return JSON.stringify([m.made, m.board.map(p => [p.id, p.k, p.x, p.y]).sort((p, q) => p[0] - q[0]), E.links(b).map(l => [l.type, l.x, l.y, l.on])]); };
+  const look = b => { const m = E.merge(b); return JSON.stringify([m.made, m.board.map(p => [p.id, p.k, p.x, p.y]).sort((p, q) => p[0] - q[0]), E.links(b).map(l => [l.x, l.y, l.on])]); };
   const cases = [
     [pile(['berry', 0, 0], ['honey', 1, 0], ['tonic', 2, 0]), ['jam'], 1],      // honey goes left first
     [pile(['tonic', 0, 0], ['honey', 1, 0], ['berry', 2, 0]), ['elixir'], 1],
@@ -72,7 +72,42 @@ const run = (a, b, seed) => { const B = E.battle(a, b, seed); let n = 0; while (
   assert(s2.length === 5 && s2[1] === s1[1] && s2[3] !== s1[3] && !s2[3].gone && !s2[3].held && s2[0] !== s1[0], 'reserve');
   for (const k in E.ITEMS) if (k !== 'pack') assert(E.sellPrice(k) >= 1 && E.sellPrice(k) <= Math.ceil(E.ITEMS[k].c / 2), k + ': sells for at least 1, never at a profit');
   // Every effect has a line on the card, and every line has an effect.
-  for (const k in E.ITEMS) { const d = E.ITEMS[k]; for (const [hook, line] of [['start', 'start'], ['act', 'act'], ['hit', 'hit'], ['guard', 'guard'], ['low', 'low'], ['thirst', 'thirst'], ['ward', 'ward'], ['aura', 'touch'], ['inside', 'inside']]) assert(!d[hook] === !d.t[line], `${k}: ${hook} and its text`); }
+  for (const k in E.ITEMS) { const d = E.ITEMS[k]; for (const [hook, line] of [['start', 'start'], ['act', 'act'], ['hit', 'hit'], ['guard', 'guard'], ['low', 'low'], ['thirst', 'thirst'], ['ward', 'ward'], ['dry', 'dry'], ['star', 'star'], ['dia', 'dia'], ['inside', 'inside']]) assert(!d[hook] === !d.t[line], `${k}: ${hook} and its text`); }
+  // Patterns: they draw the real shape, hold a slot for each effect, and never cover the item itself.
+  const key = c => c[0] + ',' + c[1];
+  for (const k in E.ITEMS) {
+    const d = E.ITEMS[k];
+    assert(!d.p === !(d.star || d.dia), k + ': a pattern needs an effect');
+    if (!d.p) continue;
+    assert(new Set(d.p.map(r => r.length)).size === 1, k + ': rows have one length');
+    const own = d.p.flatMap((r, y) => [...r].map((c, x) => [x, y, c])).filter(c => c[2] === 'X'), x0 = Math.min(...own.map(c => c[0])), y0 = Math.min(...own.map(c => c[1]));
+    assert.deepStrictEqual(own.map(c => key([c[0] - x0, c[1] - y0])).sort(), E.shape(k, 0).cells.map(key).sort(), k + ': pattern shows the shape');
+    for (let r = 0; r < 4; r++) {
+      const me = new Set(E.shape(k, r).cells.map(key)), sl = E.slots(k, r);
+      assert(sl.every(c => !me.has(key(c))) && new Set(sl.map(key)).size === sl.length, k + ': slots stay outside the item');
+      for (const t of ['star', 'dia']) assert(sl.some(c => c[2] === t) === !!d[t], k + ': ' + t);
+    }
+  }
+  assert.deepStrictEqual(E.slots('stone', 1).map(key).sort(), ['-1,0', '0,-1', '0,1'], 'slots turn with the item');
+  assert(until(kit(['stone', 1, 0], ['hatchet', 2, 0]), bare, .1).sides[0].its.find(i => i.k === 'hatchet').add === 1, 'a star works on its slot');
+  assert(until(kit(['stone', 1, 1], ['sling', 1, 2]), bare, .1).sides[0].its[1].add === 1 && until(kit(['stone', 1, 2], ['sling', 1, 0]), bare, .1).sides[0].its[0].add === 0, 'touching is not enough without a slot');
+  const two = E.aims(kit(['lantern', 0, 0], ['knife', 1, 0]).board).filter(a => a.on);
+  assert(two.length === 2 && two.filter(a => a.first).length === 1, 'one item in two slots counts one time');
+  assert(until(kit(['cabbage', 0, 0], ['berry', 0, 2]), bare, 3.3).sides[0].sum.cabbage.block === 1, 'a diamond hears the item in it');
+  // Mana and other resources that items use up.
+  const st = (a, sec, b = bare) => until(a, b, sec).sides[0];
+  assert(st(kit(['dew', 0, 0], ['rune', 1, 0]), 2.9).st.mana === 2 && st(kit(['dew', 0, 0], ['rune', 1, 0]), 2.9).blk === 8, 'a spender uses up mana');
+  assert(st(kit(['dew', 0, 0], ['rune', 1, 0]), 12).blk === 16 && st(kit(['rune', 1, 0]), 12).blk === 0, 'a spender waits without mana');
+  const sip = st(kit(['rune', 0, 0], ['flask', 1, 0]), 2.9); assert(sip.st.mana === 5 && sip.blk === 8, 'the flask refills');
+  assert(st(kit(['wand', 0, 0]), 2).sum.wand.dmg < 5 && st(kit(['wand', 0, 0], ['dew', 1, 0]), 2).sum.wand.dmg >= 7, 'a weapon strikes without mana, and harder with it');
+  const need = kit(['rune', 3, 0], ['rune', 0, 1], ['dew', 0, 0]);      // 4 mana feed both runes
+  const solo = kit(['rune', 2, 0], ['orb', 0, 3], ['dew', 0, 0]);      // the rune triggers first, so the orb never gets 3
+  assert(st(need, 2.9).blk === 16 && !st(solo, 6).sum.orb, 'mana goes to the item that asks first');
+  const rich2 = kit(['dew', 3, 0], ['rune', 0, 0], ['rune', 1, 0], ['rune', 2, 0]), got = b => JSON.stringify(st(b, 2.9).its.map(i => [i.id, i.p > 0]));
+  for (let i = 0; i < 30; i++) assert.equal(got({ ...rich2, board: mix(rich2.board) }), got(rich2), 'if mana is short, the top left item gets it');
+  for (const k in E.ITEMS) { const d = E.ITEMS[k]; if (!d.pay) continue; const name = d.pay[0][0].toUpperCase() + d.pay[0].slice(1); assert((d.w ? d.t.hit : d.t.act).startsWith(`Spend ${d.pay[1]} ${name}: `), k + ': the card states the cost'); }
+  // A battle does not depend on the order of the list.
+  for (let s = 0; s < 120; s++) { const a = E.opponent(s, 4 + s % 9), b = E.opponent(s + 500, 4 + s % 9), x = run(a, b, s), y = run({ ...a, board: mix(a.board) }, b, s); assert(x.t === y.t && x.sides[0].hp === y.sides[0].hp, 'battle order'); }
   assert(new Set(E.RECIPES.map(r => r.slice(0, 2).sort().join())).size === E.RECIPES.length, 'each pair makes one item');
   console.log('rules: ok');
 }

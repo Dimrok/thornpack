@@ -23,15 +23,22 @@ const pick = (R, a) => a[Math.floor(R() * a.length)];
 /* ---------- items ----------
  n name, c cost, r rarity (0 common, 1 rare, 2 epic, 3 combined only), s shape,
  tags, cd cooldown in seconds, w weapon {d:[min,max], sta, ranged},
- t rules text: one entry per trigger, named after its hook (plus touch for aura, and always). [label, text] replaces the usual label.
+ t rules text: one entry per trigger, named after its hook (plus always). [label, text] replaces the usual label.
  The card adds the weapon, ranged and critical lines itself, from the numbers.
  Hooks: start, act (on cooldown, or a single time with `once`), hit (weapon landed), guard (reduce a hit),
  low (once, below half health), thirst (once, when a weapon lacks stamina), ward (chance to resist Poison),
- aura {on: filter, go: change applied to a touching item before the battle}. A bag can have start and inside. */
+ A pattern `p` draws the slots around an item: X the item itself, * a star slot, o a diamond slot.
+ pay [resource, n]: the item uses up n of mana, luck or thorns. An item on a cooldown waits until it can pay.
+ A weapon always strikes, and its hit hook runs only if it can pay. dry (once): an item of yours lacks mana.
+ star {on: filter, go(target, me)}: a change applied before the battle for each item in a star slot.
+ dia {on: filter, go(B, S, me, target)}: runs each time an item in a diamond slot triggers.
+ An item that covers several slots of one kind counts one time. A bag can have start and inside. */
 const weapon = o => o.d.tags.includes('weapon');
 const plant = o => o.d.tags.includes('plant');
 const food = o => o.d.tags.includes('food');
 const pet = o => o.d.tags.includes('pet');
+const magic = o => o.d.tags.includes('magic');
+const timed = f => o => !!o.d.cd && f(o);         // only items that trigger on a cooldown
 
 const ITEMS = {
   // weapons
@@ -40,21 +47,27 @@ const ITEMS = {
   whip:    { n: 'Bramble whip', c: 5, r: 1, s: ['XX', 'X.'], tags: ['weapon', 'plant'], cd: 2, w: { d: [3, 5], sta: .9 }, t: { hit: 'Inflict 1 Poison' }, hit: (B, S, it) => B.poison(S, 1, it) },
   hatchet: { n: 'Hatchet', c: 6, r: 1, s: ['XX', 'X.', 'X.'], tags: ['weapon', 'blade'], cd: 2.5, w: { d: [8, 11], sta: 1.4 }, t: {} },
   bow:     { n: 'Yew bow', c: 7, r: 1, s: ['X', 'X', 'X'], tags: ['weapon', 'ranged'], cd: 2.2, w: { d: [6, 8], sta: 1.2, ranged: 1 }, t: {}, crit: .1 },
-  hive:    { n: 'Angry beehive', c: 8, r: 2, s: ['XX', 'XX'], tags: ['weapon', 'ranged', 'pet'], cd: 2.4, w: { d: [3, 5], sta: 0, ranged: 1 }, t: { hit: 'Inflict 1 Poison' }, hit: (B, S, it) => B.poison(S, 1, it) },
-  sickle:  { n: 'Sickle', c: 4, r: 0, s: ['XX', '.X'], tags: ['weapon', 'blade'], cd: 1.8, w: { d: [3, 5], sta: .7 }, t: { hit: 'Heal 1' }, hit: (B, S, it) => B.heal(S, 1, it) },
-  pan:     { n: 'Frying pan', c: 5, r: 0, s: ['XX', 'XX', 'X.'], tags: ['weapon'], cd: 2.4, w: { d: [5, 7], sta: 1.1 }, t: { touch: ['Each touching food', 'This pan deals +1 damage'] }, aura: { on: food, go: (o, me) => { me.add += 1; } } },
+  hive:    { n: 'Angry beehive', c: 8, r: 2, s: ['XX', 'XX'], tags: ['weapon', 'ranged', 'pet'], cd: 2.4, w: { d: [3, 5], sta: 0, ranged: 1 }, p: ['*..*', '.XX.', '.XX.', '*..*'], t: { hit: 'Inflict 1 Poison', star: ['Each plant', 'This hive triggers 10% faster'] }, star: { on: plant, go: (o, me) => { me.spd += .1; } }, hit: (B, S, it) => B.poison(S, 1, it) },
+  sickle:  { n: 'Sickle', c: 4, r: 0, s: ['XX', '.X'], tags: ['weapon', 'blade'], cd: 1.8, w: { d: [3, 5], sta: .7 }, p: ['.**.', '*XX.', '..X*'], t: { hit: 'Heal 1', star: ['Each plant', 'This sickle deals +1 damage'] }, star: { on: plant, go: (o, me) => { me.add += 1; } }, hit: (B, S, it) => B.heal(S, 1, it) },
+  pan:     { n: 'Frying pan', c: 5, r: 0, s: ['XX', 'XX', 'X.'], tags: ['weapon'], cd: 2.4, w: { d: [5, 7], sta: 1.1 }, p: ['.**.', '*XX*', '*XX*', '.X..'], t: { star: ['Each food', 'This pan deals +1 damage'] }, star: { on: food, go: (o, me) => { me.add += 1; } } },
   fork:    { n: 'Garden fork', c: 6, r: 1, s: ['X', 'X', 'X', 'X'], tags: ['weapon', 'blade'], cd: 2.1, w: { d: [6, 9], sta: 1 }, t: { hit: 'Destroy 3 Block' }, hit: (B, S) => B.pierce(S, 3) },
   frost:   { n: 'Frost wand', c: 6, r: 1, s: ['X', 'X'], tags: ['weapon', 'ranged', 'frost'], cd: 2.2, w: { d: [3, 5], sta: .8, ranged: 1 }, t: { hit: 'Inflict 1 Chill' }, hit: (B, S) => B.chill(S, 1) },
   xbow:    { n: 'Crossbow', c: 9, r: 2, s: ['XXX', '.X.'], tags: ['weapon', 'ranged'], cd: 3.6, w: { d: [13, 17], sta: 1.8, ranged: 1 }, t: {}, crit: .15 },
-  fox:     { n: 'Fox', c: 8, r: 2, s: ['XX', 'X.'], tags: ['weapon', 'pet'], cd: 1.9, w: { d: [4, 6], sta: 0 }, t: {}, crit: .15 },
+  fox:     { n: 'Fox', c: 8, r: 2, s: ['XX', 'X.'], tags: ['weapon', 'pet'], cd: 1.9, w: { d: [4, 6], sta: 0 }, p: ['.**.', '.XX*', '.X..'], t: { star: ['Each food', 'This fox triggers 10% faster'] }, star: { on: food, go: (o, me) => { me.spd += .1; } }, crit: .15 },
+  burr:    { n: 'Burr mace', c: 7, r: 1, s: ['XX', 'XX'], tags: ['weapon', 'plant'], cd: 2.4, w: { d: [6, 9], sta: 1.2 }, pay: ['thorns', 1], t: { hit: 'Spend 1 Thorns: deal 5 more damage' }, hit: (B, S, it) => B.harm(S, 5, it) },
+  wand:    { n: 'Spark wand', c: 4, r: 0, s: ['X', 'X'], tags: ['weapon', 'ranged', 'magic'], cd: 1.9, w: { d: [2, 4], sta: .5, ranged: 1 }, pay: ['mana', 2], t: { hit: 'Spend 2 Mana: deal 5 more damage' }, hit: (B, S, it) => B.harm(S, 5, it) },
+  staff:   { n: 'Moon staff', c: 9, r: 2, s: ['X', 'X', 'X'], tags: ['weapon', 'ranged', 'magic'], cd: 2.6, w: { d: [5, 8], sta: .9, ranged: 1 }, pay: ['mana', 4], p: ['*.*', '.X.', '.X.', '*X*'], t: { hit: 'Spend 4 Mana: deal 11 more damage', star: ['Each magic item', 'This staff triggers 10% faster'] }, hit: (B, S, it) => B.harm(S, 11, it), star: { on: magic, go: (o, me) => { me.spd += .1; } } },
   // plants and food
+  dew:     { n: 'Moondew', c: 2, r: 0, s: ['X'], tags: ['plant', 'magic'], t: { start: 'Gain 4 Mana' }, start: (B, S, it) => B.buff(S, 'mana', 4, it) },
+  lily:    { n: 'Moon lily', c: 5, r: 1, s: ['X', 'X'], tags: ['plant', 'magic'], cd: 4, p: ['.o.', 'oXo', '.X.'], t: { act: 'Gain 1 Mana', dia: ['Plant triggers', 'Gain 1 Mana'] }, act: (B, S, it) => B.buff(S, 'mana', 1, it), dia: { on: timed(plant), go: (B, S, it) => B.buff(S, 'mana', 1, it) } },
+  dandy:   { n: 'Dandelion', c: 4, r: 0, s: ['X', 'X'], tags: ['plant'], cd: 3.5, pay: ['luck', 2], t: { start: 'Gain 2 Luck', act: 'Spend 2 Luck: heal 10' }, start: (B, S, it) => B.buff(S, 'luck', 2, it), act: (B, S, it) => B.heal(S, 10, it) },
   acorn:   { n: 'Acorn', c: 1, r: 0, s: ['X'], tags: ['plant'], t: { start: 'Gain 4 Block' }, start: (B, S, it) => B.block(S, 4, it) },
   mint:    { n: 'Frostmint', c: 3, r: 0, s: ['X'], tags: ['plant', 'frost'], cd: 4.5, t: { act: 'Inflict 1 Chill' }, act: (B, S) => B.chill(S, 1) },
   puff:    { n: 'Puffball', c: 3, r: 0, s: ['X'], tags: ['plant'], cd: 5, once: true, t: { act: 'Deal 9 damage' }, act: (B, S, it) => B.harm(S, 9, it) },
   corn:    { n: 'Popping corn', c: 4, r: 0, s: ['X', 'X'], tags: ['plant', 'food'], cd: 3.6, t: { act: 'Deal 4 damage' }, act: (B, S, it) => B.harm(S, 4, it) },
-  cabbage: { n: 'Cabbage', c: 4, r: 0, s: ['XX', 'XX'], tags: ['plant', 'food'], cd: 3.4, t: { act: 'Gain 5 Block' }, act: (B, S, it) => B.block(S, 5, it) },
+  cabbage: { n: 'Cabbage', c: 4, r: 0, s: ['XX', 'XX'], tags: ['plant', 'food'], cd: 3.4, p: ['.oo.', '.XX.', '.XX.', '.oo.'], t: { act: 'Gain 5 Block', dia: ['Food triggers', 'Gain 1 Block'] }, act: (B, S, it) => B.block(S, 5, it), dia: { on: timed(food), go: (B, S, it) => B.block(S, 1, it) } },
   cactus:  { n: 'Cactus', c: 5, r: 1, s: ['X', 'X'], tags: ['plant'], cd: 5, t: { start: 'Gain 2 Thorns', act: 'Gain 1 Thorns' }, start: (B, S, it) => B.buff(S, 'thorns', 2, it), act: (B, S, it) => B.buff(S, 'thorns', 1, it) },
-  sun:     { n: 'Sunflower', c: 5, r: 1, s: ['X', 'X', 'X'], tags: ['plant'], cd: 3.6, t: { act: 'Heal 3', touch: ['Other touching plants', 'Trigger 15% faster'] }, act: (B, S, it) => B.heal(S, 3, it), aura: { on: o => plant(o) && o.d.cd, go: o => { o.spd += .15; } } },
+  sun:     { n: 'Sunflower', c: 5, r: 1, s: ['X', 'X', 'X'], tags: ['plant'], cd: 3.6, p: ['***', '*X*', '.X.', '.X.'], t: { act: 'Heal 3', star: ['Plants', 'Trigger 15% faster'] }, act: (B, S, it) => B.heal(S, 3, it), star: { on: timed(plant), go: o => { o.spd += .15; } } },
   truffle: { n: 'Golden truffle', c: 6, r: 2, s: ['X'], tags: ['plant', 'food'], t: { start: 'Gain 1 Might, 2 Luck and 1 Regen' }, start: (B, S, it) => { B.buff(S, 'might', 1, it); B.buff(S, 'luck', 2, it); B.buff(S, 'regen', 1, it); } },
   berry:   { n: 'Blueberries', c: 2, r: 0, s: ['X'], tags: ['plant', 'food'], cd: 3.2, t: { act: 'Heal 3' }, act: (B, S, it) => B.heal(S, 3, it) },
   garlic:  { n: 'Garlic', c: 3, r: 0, s: ['X'], tags: ['plant', 'food'], cd: 3.5, t: { act: 'Gain 3 Block and remove 1 Poison from you' }, act: (B, S, it) => { B.block(S, 3, it); S.st.poison = Math.max(0, S.st.poison - 1); } },
@@ -64,8 +77,8 @@ const ITEMS = {
   clover:  { n: 'Lucky clover', c: 2, r: 0, s: ['X'], tags: ['plant'], t: { start: 'Gain 2 Luck' }, start: (B, S, it) => B.buff(S, 'luck', 2, it) },
   cap:     { n: 'Death cap', c: 4, r: 1, s: ['X'], tags: ['plant'], cd: 3.4, t: { act: 'Inflict 1 Poison' }, act: (B, S, it) => B.poison(S, 1, it) },
   pepper:  { n: 'Hot pepper', c: 4, r: 1, s: ['X', 'X'], tags: ['plant', 'food'], cd: 4.2, t: { act: 'Gain 1 Might' }, act: (B, S, it) => B.buff(S, 'might', 1, it) },
-  honey:   { n: 'Honey jar', c: 4, r: 1, s: ['X', 'X'], tags: ['food'], cd: 4.5, t: { act: 'Gain 1 Regen' }, act: (B, S, it) => B.buff(S, 'regen', 1, it) },
-  pumpkin: { n: 'Prize pumpkin', c: 5, r: 1, s: ['XX', 'XX'], tags: ['plant', 'food'], t: { start: '+18 health for this combat' }, start: (B, S) => { S.max += 18; S.hp += 18; } },
+  honey:   { n: 'Honey jar', c: 4, r: 1, s: ['X', 'X'], tags: ['food'], cd: 4.5, p: ['*.*', '.X.', '.X.', '*.*'], t: { act: 'Gain 1 Regen', star: ['Food', 'Triggers 10% faster'] }, act: (B, S, it) => B.buff(S, 'regen', 1, it), star: { on: timed(food), go: o => { o.spd += .1; } } },
+  pumpkin: { n: 'Prize pumpkin', c: 5, r: 1, s: ['XX', 'XX'], tags: ['plant', 'food'], p: ['*XX*', '*XX*'], t: { start: '+18 health for this combat', star: ['Each food', '+4 more health'] }, start: (B, S, it) => { const n = 18 + 4 * it.stars; S.max += n; S.hp += n; }, star: { on: food, go: () => {} } },
   // protection
   buckler: { n: 'Wooden buckler', c: 5, r: 0, s: ['XX', 'XX'], tags: ['armor'], t: { start: 'Gain 6 Block', guard: '30% chance to take 5 less damage' }, start: (B, S, it) => B.block(S, 6, it), guard: (B, S, it) => B.R() < .3 ? 5 : 0 },
   boots:   { n: 'Trail boots', c: 4, r: 0, s: ['X.', 'XX'], tags: ['armor'], t: { start: 'Gain 5 Block', always: '+1 max stamina. Stamina returns 25% faster.' }, start: (B, S, it) => { B.block(S, 5, it); S.maxSta++; S.sta++; S.reg += .25; } },
@@ -73,18 +86,25 @@ const ITEMS = {
   pot:     { n: 'Pot helmet', c: 4, r: 0, s: ['XX'], tags: ['armor'], t: { start: 'Gain 8 Block', guard: ['Critical hit on you', 'Take 6 less damage'] }, start: (B, S, it) => B.block(S, 8, it), guard: (B, S, it, crit) => crit ? 6 : 0 },
   cloak:   { n: 'Wool cloak', c: 6, r: 1, s: ['XX', 'XX'], tags: ['armor'], t: { start: 'Gain 14 Block', ward: '40% chance to resist Poison and Chill' }, start: (B, S, it) => B.block(S, 14, it), ward: .4 },
   shell:   { n: 'Turtle shell', c: 9, r: 2, s: ['XXX', 'XXX'], tags: ['armor', 'pet'], cd: 3, t: { start: 'Gain 22 Block', act: 'Gain 5 Block' }, start: (B, S, it) => B.block(S, 22, it), act: (B, S, it) => B.block(S, 5, it) },
+  rune:    { n: 'Rune stone', c: 4, r: 1, s: ['X'], tags: ['armor', 'magic'], cd: 2.8, pay: ['mana', 2], t: { act: 'Spend 2 Mana: gain 8 Block' }, act: (B, S, it) => B.block(S, 8, it) },
+  hat:     { n: 'Wizard hat', c: 6, r: 1, s: ['.X.', 'XXX'], tags: ['armor', 'magic'], p: ['.*X*.', '*XXX*'], t: { start: 'Gain 8 Block and 2 Mana', star: ['Magic items', 'Trigger 20% faster'] }, start: (B, S, it) => { B.block(S, 8, it); B.buff(S, 'mana', 2, it); }, star: { on: timed(magic), go: o => { o.spd += .2; } } },
   // helpers
-  lantern: { n: 'Lantern', c: 4, r: 1, s: ['X', 'X'], tags: ['tool'], t: { touch: ['Touching weapons', '+15% critical chance'] }, aura: { on: weapon, go: o => { o.crit += .15; } } },
-  drum:    { n: 'War drum', c: 6, r: 1, s: ['XX', 'XX'], tags: ['tool'], cd: 3.5, t: { act: 'All your weapons jump ahead by 1 second. Restore 1 stamina.' }, act: (B, S) => { B.rush(S, 1); B.stam(S, 1); } },
+  crystal: { n: 'Blue crystal', c: 4, r: 0, s: ['X', 'X'], tags: ['magic'], cd: 3, t: { act: 'Gain 2 Mana' }, act: (B, S, it) => B.buff(S, 'mana', 2, it) },
+  flask:   { n: 'Mana flask', c: 3, r: 0, s: ['X'], tags: ['potion', 'magic'], t: { dry: 'Gain 7 Mana' }, dry: (B, S, it) => B.buff(S, 'mana', 7, it) },
+  moth:    { n: 'Glow moth', c: 5, r: 1, s: ['XX'], tags: ['pet', 'magic'], cd: 3.5, p: ['oXXo'], t: { act: 'Gain 1 Luck', dia: ['Weapon triggers', 'Gain 1 Mana'] }, act: (B, S, it) => B.buff(S, 'luck', 1, it), dia: { on: weapon, go: (B, S, it) => B.buff(S, 'mana', 1, it) } },
+  owl:     { n: 'Wise owl', c: 7, r: 2, s: ['X', 'X'], tags: ['pet', 'magic'], cd: 3.4, pay: ['mana', 3], p: ['oXo', '.X.'], t: { act: 'Spend 3 Mana: gain 1 Might and 1 Regen', dia: ['Magic item triggers', 'Heal 1'] }, act: (B, S, it) => { B.buff(S, 'might', 1, it); B.buff(S, 'regen', 1, it); }, dia: { on: timed(magic), go: (B, S, it) => B.heal(S, 1, it) } },
+  orb:     { n: 'Storm orb', c: 8, r: 2, s: ['XX', 'XX'], tags: ['tool', 'magic'], cd: 3.2, pay: ['mana', 3], p: ['.**.', '*XX*', '*XX*'], t: { act: 'Spend 3 Mana: deal 14 damage', star: ['Each magic item', 'This orb deals +2 damage'] }, act: (B, S, it) => B.harm(S, 14 + it.add, it), star: { on: magic, go: (o, me) => { me.add += 2; } } },
+  lantern: { n: 'Lantern', c: 4, r: 1, s: ['X', 'X'], tags: ['tool'], p: ['.*.', '*X*', '*X*'], t: { star: ['Weapons', '+15% critical chance'] }, star: { on: weapon, go: o => { o.crit += .15; } } },
+  drum:    { n: 'War drum', c: 6, r: 1, s: ['XX', 'XX'], tags: ['tool'], cd: 3.5, p: ['.oo.', 'oXXo', 'oXXo'], t: { act: 'All your weapons jump ahead by 1 second. Restore 1 stamina.', dia: ['Weapon triggers', 'Restore 0.4 stamina'] }, act: (B, S) => { B.rush(S, 1); B.stam(S, 1); }, dia: { on: weapon, go: (B, S) => B.stam(S, .4) } },
   snail:   { n: 'Snail', c: 4, r: 1, s: ['X'], tags: ['pet', 'frost'], cd: 4.5, t: { act: 'Gain 3 Block and inflict 1 Chill' }, act: (B, S, it) => { B.block(S, 3, it); B.chill(S, 1); } },
   magpie:  { n: 'Magpie', c: 7, r: 2, s: ['XX'], tags: ['pet'], cd: 3.5, t: { act: 'Steal 1 Might, Luck, Thorns or Regen. If there is nothing to steal, gain 1 Luck.' }, act: (B, S, it) => B.steal(S, it) },
   vial:    { n: 'Spore vial', c: 4, r: 1, s: ['X'], tags: ['potion'], t: { start: 'Inflict 2 Poison' }, start: (B, S, it) => B.poison(S, 2, it) },
   water:   { n: 'Spring water', c: 3, r: 0, s: ['X'], tags: ['potion'], t: { thirst: 'Restore 4 stamina and heal 6' }, thirst: (B, S, it) => { B.stam(S, 4); B.heal(S, 6, it); } },
-  stone:   { n: 'Whetstone', c: 3, r: 0, s: ['X'], tags: ['tool'], t: { touch: ['Touching weapons', 'Deal +1 damage'] }, aura: { on: weapon, go: o => { o.add += 1; } } },
-  mortar:  { n: 'Mortar', c: 4, r: 1, s: ['X'], tags: ['tool'], t: { touch: ['Touching plants', 'Trigger 25% faster'] }, aura: { on: o => plant(o) && o.d.cd, go: o => { o.spd += .25; } } },
+  stone:   { n: 'Whetstone', c: 3, r: 0, s: ['X'], tags: ['tool'], p: ['*X*', '.*.'], t: { star: ['Weapons', 'Deal +1 damage'] }, star: { on: weapon, go: o => { o.add += 1; } } },
+  mortar:  { n: 'Mortar', c: 4, r: 1, s: ['X'], tags: ['tool'], p: ['*.*', '.X.', '*.*'], t: { star: ['Plants', 'Trigger 25% faster'] }, star: { on: timed(plant), go: o => { o.spd += .25; } } },
   purse:   { n: 'Coin purse', c: 4, r: 1, s: ['X'], tags: ['tool'], t: { always: ['Start of every shop', '+1 gold'] } },
-  bird:    { n: 'Hummingbird', c: 7, r: 2, s: ['XX'], tags: ['pet'], t: { touch: ['Touching items', 'Trigger 20% faster'] }, aura: { on: o => o.d.cd, go: o => { o.spd += .2; } } },
-  hog:     { n: 'Hedgehog', c: 7, r: 2, s: ['XX'], tags: ['pet'], cd: 3, t: { act: 'Gain 1 Thorns and 2 Block' }, act: (B, S, it) => { B.buff(S, 'thorns', 1, it); B.block(S, 2, it); } },
+  bird:    { n: 'Hummingbird', c: 7, r: 2, s: ['XX'], tags: ['pet'], p: ['*..*', '.XX.', '*..*'], t: { star: ['Any item', 'Triggers 20% faster'] }, star: { on: timed(() => true), go: o => { o.spd += .2; } } },
+  hog:     { n: 'Hedgehog', c: 7, r: 2, s: ['XX'], tags: ['pet'], cd: 3, p: ['.oo.', '.XX.'], t: { act: 'Gain 1 Thorns and 2 Block', dia: ['Weapon triggers', 'Gain 1 Block'] }, dia: { on: weapon, go: (B, S, it) => B.block(S, 1, it) }, act: (B, S, it) => { B.buff(S, 'thorns', 1, it); B.block(S, 2, it); } },
   tonic:   { n: 'Red tonic', c: 4, r: 0, s: ['X'], tags: ['potion'], t: { low: 'Heal 12 and remove 3 Poison' }, low: (B, S, it) => { B.heal(S, 12, it); S.st.poison = Math.max(0, S.st.poison - 3); } },
   // combined items
   venom:   { n: 'Venom knife', c: 8, r: 3, s: ['X', 'X'], tags: ['weapon', 'blade'], cd: 1.4, w: { d: [3, 6], sta: .6 }, t: { hit: 'Inflict 1 Poison' }, hit: (B, S, it) => B.poison(S, 1, it) },
@@ -93,12 +113,16 @@ const ITEMS = {
   bramble: { n: 'Bramble shield', c: 9, r: 3, s: ['XX', 'XX'], tags: ['armor', 'plant'], t: { start: 'Gain 12 Block and 2 Thorns', guard: '35% chance to take 7 less damage' }, start: (B, S, it) => { B.block(S, 12, it); B.buff(S, 'thorns', 2, it); }, guard: (B, S, it) => B.R() < .35 ? 7 : 0 },
   jam:     { n: 'Blueberry jam', c: 7, r: 3, s: ['X', 'X'], tags: ['food'], cd: 3, t: { act: 'Heal 4 and gain 1 Regen' }, act: (B, S, it) => { B.heal(S, 4, it); B.buff(S, 'regen', 1, it); } },
   winter:  { n: 'Winter sickle', c: 8, r: 3, s: ['XX', '.X'], tags: ['weapon', 'blade', 'frost'], cd: 1.7, w: { d: [4, 7], sta: .7 }, t: { hit: 'Heal 1 and inflict 1 Chill' }, hit: (B, S, it) => { B.heal(S, 1, it); B.chill(S, 1); } },
-  popper:  { n: 'Popcorn pan', c: 10, r: 3, s: ['XX', 'XX', 'X.'], tags: ['weapon', 'food'], cd: 2.2, w: { d: [5, 8], sta: 1.1 }, t: { hit: 'Deal 2 more damage', touch: ['Each touching food', 'This pan deals +1 damage'] }, aura: { on: food, go: (o, me) => { me.add += 1; } }, hit: (B, S, it) => B.harm(S, 2, it) },
+  popper:  { n: 'Popcorn pan', c: 10, r: 3, s: ['XX', 'XX', 'X.'], tags: ['weapon', 'food'], cd: 2.2, w: { d: [5, 8], sta: 1.1 }, p: ['.**.', '*XX*', '*XX*', '.X..'], t: { hit: 'Deal 2 more damage', star: ['Each food', 'This pan deals +1 damage'] }, star: { on: food, go: (o, me) => { me.add += 1; } }, hit: (B, S, it) => B.harm(S, 2, it) },
   icebolt: { n: 'Icebolt crossbow', c: 15, r: 3, s: ['XXX', '.X.'], tags: ['weapon', 'ranged', 'frost'], cd: 3.3, w: { d: [16, 20], sta: 1.7, ranged: 1 }, t: { hit: 'Inflict 2 Chill' }, crit: .2, hit: (B, S) => B.chill(S, 2) },
   spore:   { n: 'Toxic puffball', c: 7, r: 3, s: ['X'], tags: ['plant'], cd: 4, once: true, t: { act: 'Deal 9 damage and inflict 3 Poison' }, act: (B, S, it) => { B.harm(S, 9, it); B.poison(S, 3, it); } },
   elixir:  { n: 'Golden elixir', c: 8, r: 3, s: ['X', 'X'], tags: ['potion'], cd: 4.5, t: { act: 'Gain 1 Regen', low: 'Heal 16 and remove all Poison' }, act: (B, S, it) => B.buff(S, 'regen', 1, it), low: (B, S, it) => { B.heal(S, 16, it); S.st.poison = 0; } },
   spiked:  { n: 'Spiked shell', c: 14, r: 3, s: ['XXX', 'XXX'], tags: ['armor', 'pet'], cd: 3, t: { start: 'Gain 26 Block and 3 Thorns', act: 'Gain 5 Block and 1 Thorns' }, start: (B, S, it) => { B.block(S, 26, it); B.buff(S, 'thorns', 3, it); }, act: (B, S, it) => { B.block(S, 5, it); B.buff(S, 'thorns', 1, it); } },
+  spell:   { n: 'Spellblade', c: 9, r: 3, s: ['X', 'X'], tags: ['weapon', 'blade', 'magic'], cd: 1.5, w: { d: [3, 5], sta: .6 }, pay: ['mana', 2], t: { start: 'Gain 4 Mana', hit: 'Spend 2 Mana: deal 6 more damage' }, start: (B, S, it) => B.buff(S, 'mana', 4, it), hit: (B, S, it) => B.harm(S, 6, it) },
+  aegis:   { n: 'Rune shield', c: 11, r: 3, s: ['XX', 'XX'], tags: ['armor', 'magic'], cd: 2.8, pay: ['mana', 2], t: { start: 'Gain 10 Block and 4 Mana', act: 'Spend 2 Mana: gain 10 Block', guard: '30% chance to take 6 less damage' }, start: (B, S, it) => { B.block(S, 10, it); B.buff(S, 'mana', 4, it); }, act: (B, S, it) => B.block(S, 10, it), guard: (B, S, it) => B.R() < .3 ? 6 : 0 },
+  starry:  { n: 'Starfall wand', c: 8, r: 3, s: ['X', 'X'], tags: ['weapon', 'ranged', 'magic'], cd: 1.9, w: { d: [3, 5], sta: .6, ranged: 1 }, pay: ['mana', 2], t: { start: 'Gain 5 Mana', hit: 'Spend 2 Mana: deal 6 more damage' }, start: (B, S, it) => B.buff(S, 'mana', 5, it), hit: (B, S, it) => B.harm(S, 6, it) },
   // bags
+  sack:    { n: 'Starry sack', c: 6, r: 1, s: ['XX', 'XX'], bag: '#4b59a8', tags: ['bag'], t: { always: ['Bag size', '4 spaces'], inside: ['Magic items inside', 'Trigger 15% faster'] }, inside: { on: timed(magic), go: o => { o.spd += .15; } } },
   pocket:  { n: 'Pocket', c: 2, r: 0, s: ['X'], bag: '#c9879b', tags: ['bag'], t: { always: ['Bag size', '1 space'] } },
   belt:    { n: 'Trail belt', c: 6, r: 1, s: ['XXXX'], bag: '#8a6bb0', tags: ['bag'], t: { always: ['Bag size', '4 spaces'], start: '+1 max stamina' }, start: (B, S) => { S.maxSta++; S.sta++; } },
   den:     { n: 'Pet basket', c: 6, r: 1, s: ['XX', 'XX'], bag: '#3f9aa0', tags: ['bag'], t: { always: ['Bag size', '4 spaces'], inside: ['Pets inside', 'Trigger 20% faster'] }, inside: { on: o => pet(o) && o.d.cd, go: o => { o.spd += .2; } } },
@@ -109,9 +133,12 @@ const ITEMS = {
   basket:  { n: 'Herb basket', c: 6, r: 1, s: ['XXX', '.X.'], bag: '#7d9a4a', tags: ['bag'], t: { always: ['Bag size', '4 spaces'], inside: ['Plants inside', 'Trigger 15% faster'] }, inside: { on: o => plant(o) && o.d.cd, go: o => { o.spd += .15; } } },
 };
 for (const k in ITEMS) ITEMS[k].k = k;
+// The resource an item makes, so opponents can match makers and spenders.
+for (const [st, ks] of Object.entries({ mana: ['dew', 'crystal', 'lily', 'moth', 'flask', 'hat', 'spell', 'aegis', 'starry'], luck: ['clover', 'carrot', 'truffle', 'moth', 'dandy'], thorns: ['sprig', 'cactus', 'hog', 'bramble', 'spiked'] })) for (const k of ks) ITEMS[k].gives = ITEMS[k].gives || st;
 
 const RECIPES = [['knife', 'cap', 'venom'], ['hatchet', 'stone', 'moon'], ['bow', 'pepper', 'ember'], ['buckler', 'sprig', 'bramble'], ['berry', 'honey', 'jam'],
-  ['sickle', 'mint', 'winter'], ['pan', 'corn', 'popper'], ['xbow', 'frost', 'icebolt'], ['puff', 'cap', 'spore'], ['tonic', 'honey', 'elixir'], ['shell', 'cactus', 'spiked']];
+  ['sickle', 'mint', 'winter'], ['pan', 'corn', 'popper'], ['xbow', 'frost', 'icebolt'], ['puff', 'cap', 'spore'], ['tonic', 'honey', 'elixir'], ['shell', 'cactus', 'spiked'],
+  ['knife', 'crystal', 'spell'], ['buckler', 'rune', 'aegis'], ['wand', 'dew', 'starry']];
 const recipe = (a, b) => { const r = RECIPES.find(r => (r[0] === a && r[1] === b) || (r[0] === b && r[1] === a)); return r ? r[2] : null; };
 
 /* ---------- shapes and board ----------
@@ -125,6 +152,17 @@ function shape(k, r) {
   s.forEach((row, y) => [...row].forEach((c, x) => c === 'X' && cells.push([x, y])));
   for (let i = 0; i < r; i++) { const hh = h; cells = cells.map(([x, y]) => [hh - 1 - y, x]); [w, h] = [h, w]; }
   return shapeCache[key] = { w, h, cells };
+}
+// The slots of an item in rotation r: [x, y, 'star' or 'dia'], measured from the corner of its shape. They can be negative.
+const slotCache = {};
+function slots(k, r) {
+  if (slotCache[k + r]) return slotCache[k + r];
+  const p = ITEMS[k].p || [], out = [];
+  const own = p.flatMap((row, y) => [...row].map((c, x) => [x, y, c])).filter(c => c[2] === 'X');
+  const x0 = Math.min(...own.map(c => c[0])), y0 = Math.min(...own.map(c => c[1]));
+  p.forEach((row, y) => [...row].forEach((c, x) => { if (c === '*' || c === 'o') out.push([x - x0, y - y0, c === '*' ? 'star' : 'dia']); }));
+  for (let i = 0; i < r; i++) { const h = shape(k, i).h; out.forEach(c => { [c[0], c[1]] = [h - 1 - c[1], c[0]]; }); }
+  return slotCache[k + r] = out;
 }
 const isBag = p => !!ITEMS[p.k].bag;
 const cellsOf = p => shape(p.k, p.r).cells.map(([x, y]) => [x + p.x, y + p.y]);
@@ -194,21 +232,33 @@ function touching(board) {
   }
   return out;
 }
-// Useful links, for the markers on the board and for opponents.
-// A merge link has `to`, the result, and `on`. An item combines one time per battle, so the first pair
-// takes it, and `on` is false for a later pair that needs the same item.
+// Every slot of every packed item: {p owner, q item in the slot or undefined, t 'star' or 'dia', x, y, on, first}.
+// `on`: the item in the slot is of the right kind. `first`: it is not yet counted for another slot of the same kind.
+function aims(board) {
+  const m = layer(board, false), out = [];
+  for (const p of board) {
+    const seen = new Set();
+    for (const [dx, dy, t] of slots(p.k, p.r)) {
+      const x = p.x + dx, y = p.y + dy;
+      if (x < 0 || y < 0 || x >= W || y >= H) continue;
+      const q = m.get(y * W + x), on = !!q && q !== p && fits(p.k, t, q.k), first = on && !seen.has(t + q.id);
+      if (first) seen.add(t + q.id);
+      out.push({ p, q, t, x, y, on, first });
+    }
+  }
+  return out;
+}
+const fits = (k, t, other) => !!ITEMS[k][t] && !!ITEMS[k][t].on({ d: ITEMS[other] });
+// Touching pairs that combine: {x, y, a, b, to, on}. `to` is the result. An item combines one time per battle,
+// so the first pair takes it, and `on` is false for a later pair that needs the same item.
 function links(board) {
-  const out = [], as = p => ({ d: ITEMS[p.k] }), used = new Set();
+  const out = [], used = new Set();
   for (const [a, b, x, y] of touching(board)) {
     const to = recipe(a.k, b.k);
-    if (to) {
-      const on = !used.has(a.id) && !used.has(b.id);
-      if (on) used.add(a.id).add(b.id);
-      out.push({ type: 'merge', x, y, a, b, to, on });
-      continue;
-    }
-    const A = ITEMS[a.k].aura, Z = ITEMS[b.k].aura;
-    if ((A && A.on(as(b))) || (Z && Z.on(as(a)))) out.push({ type: 'boost', x, y, a, b });
+    if (!to) continue;
+    const on = !used.has(a.id) && !used.has(b.id);
+    if (on) used.add(a.id).add(b.id);
+    out.push({ x, y, a, b, to, on });
   }
   return out;
 }
@@ -255,11 +305,18 @@ function battle(a, b, seed) {
   const R = rng(seed);
   let ev = [];
   const side = (o, i) => {
-    const S = { i, hp: o.hp, max: o.hp, blk: 0, sta: 5, maxSta: 5, reg: 1, st: { might: 0, luck: 0, thorns: 0, regen: 0, poison: 0, chill: 0 }, its: [], bags: o.board.filter(isBag), sum: {} };
+    const board0 = o.board;
+    const S = { i, hp: o.hp, max: o.hp, blk: 0, sta: 5, maxSta: 5, reg: 1, st: { might: 0, luck: 0, thorns: 0, regen: 0, poison: 0, chill: 0, mana: 0 }, magic: board0.some(p => ITEMS[p.k].tags.includes('magic')), its: [], bags: [], sum: {} };
     const by = {};
-    S.its = o.board.filter(p => !isBag(p)).map(p => by[p.id] = { id: p.id, k: p.k, d: ITEMS[p.k], p: 0, add: 0, spd: 1, crit: ITEMS[p.k].crit || 0, n: 0, used: false });
-    for (const [p, q] of touching(o.board)) for (const [m, t] of [[by[p.id], by[q.id]], [by[q.id], by[p.id]]]) if (m.d.aura && m.d.aura.on(t)) m.d.aura.go(t, m);
-    for (const g of o.board) if (isBag(g) && ITEMS[g.k].inside) for (const p of riders(o.board, g)) if (ITEMS[g.k].inside.on(by[p.id])) ITEMS[g.k].inside.go(by[p.id]);
+    // Items act from the top of the bag, then from the left, so the order never depends on which one moved last.
+    const board = o.board.map(p => [Math.min(...cellsOf(p).map(([x, y]) => y * W + x)), p]).sort((p, q) => p[0] - q[0] || isBag(q[1]) - isBag(p[1])).map(e => e[1]);
+    S.bags = board.filter(isBag);
+    S.its = board.filter(p => !isBag(p)).map(p => by[p.id] = { id: p.id, k: p.k, d: ITEMS[p.k], p: 0, add: 0, spd: 1, crit: ITEMS[p.k].crit || 0, n: 0, used: false, stars: 0, heard: [] });
+    for (const { p, q, t, first } of aims(board)) if (first) {
+      const me = by[p.id], o2 = by[q.id];
+      if (t === 'star') { me.stars++; me.d.star.go(o2, me); } else o2.heard.push(me);
+    }
+    for (const g of board) if (isBag(g) && ITEMS[g.k].inside) for (const p of riders(board, g)) if (ITEMS[g.k].inside.on(by[p.id])) ITEMS[g.k].inside.go(by[p.id]);
     return S;
   };
   const B = { R, t: 0, done: false, winner: null, sides: [side(a, 0), side(b, 1)] };
@@ -274,6 +331,13 @@ function battle(a, b, seed) {
   B.buff = (S, st, n) => { S.st[st] += n; ev.push({ e: 'buff', s: S.i, st, n }); };
   const resist = F => F.its.some(g => g.d.ward && R() < g.d.ward);
   B.chill = (S, n) => { const F = foe(S); if (resist(F)) return; F.st.chill = Math.min(MAX_CHILL, F.st.chill + n); ev.push({ e: 'buff', s: F.i, st: 'chill', n }); };
+  // Use up a resource. If Mana is short, one item with a dry hook can refill it.
+  const can = (S, it) => {
+    const [st, n] = it.d.pay;
+    if (st === 'mana' && S.st.mana < n) { const g = S.its.find(g => g.d.dry && !g.used); if (g) { g.used = true; ev.push({ e: 'act', s: S.i, id: g.id }); g.d.dry(B, S, g); } }
+    return S.st[st] >= n;
+  };
+  const spend = (S, it) => { if (!it.d.pay) return true; if (!can(S, it)) return false; S.st[it.d.pay[0]] -= it.d.pay[1]; return true; };
   B.pierce = (S, n) => { const F = foe(S); F.blk = Math.max(0, F.blk - n); };
   B.rush = (S, sec) => { for (const it of S.its) if (it.d.w) it.p = Math.min(it.d.cd, it.p + sec); };
   B.steal = (S, it) => {
@@ -304,7 +368,7 @@ function battle(a, b, seed) {
     ev.push({ e: 'hit', s: F.i, n: n - soak, soak, crit, ranged: !!w.ranged });
     tally(S, it.k, 'dmg', n);
     if (n > soak) lose(F, n - soak);
-    if (it.d.hit) it.d.hit(B, S, it);
+    if (it.d.hit && spend(S, it)) it.d.hit(B, S, it);
     if (!w.ranged && F.st.thorns && F.hp > 0) {
       const th = Math.min(F.st.thorns, n), s2 = Math.min(S.blk, th);
       S.blk -= s2;
@@ -332,10 +396,12 @@ function battle(a, b, seed) {
           if (S.sta < it.d.w.sta) continue;
           S.sta -= it.d.w.sta;
         }
+        if (!it.d.w && !spend(S, it)) continue;
         if (it.d.once) it.used = true;
         it.p = 0;
         ev.push({ e: 'act', s: S.i, id: it.id, weapon: !!it.d.w });
         if (it.d.w) strike(S, it); else it.d.act(B, S, it);
+        for (const me of it.heard) me.d.dia.go(B, S, me, it);
         if (B.sides.some(s => s.hp <= 0)) break;
       }
       if (B.sides.some(s => s.hp <= 0)) break;
@@ -365,12 +431,14 @@ const STYLES = [
   { n: 'Archer', like: { ranged: 2.2 }, love: ['carrot', 'clover', 'bow', 'pepper', 'stone', 'lantern', 'xbow'] },
   { n: 'Feast', like: { food: 1.7 }, love: ['honey', 'berry', 'pepper', 'bird', 'mortar', 'pan', 'corn', 'sun', 'tonic'] },
   { n: 'Frost', like: { frost: 2.5 }, love: ['sickle', 'mint', 'mortar', 'snail', 'frost', 'cloak'] },
+  { n: 'Mage', like: { magic: 2.6 }, love: ['crystal', 'dew', 'wand', 'lily', 'sack', 'hat', 'orb', 'staff'] },
   { n: 'Beast', like: { pet: 2.5 }, love: ['den', 'bird', 'snail', 'garlic', 'tonic'] },
 ];
 function bestSpot(board, p) {
   let best = null;
-  const rots = ITEMS[p.k].s.length === ITEMS[p.k].s[0].length && !ITEMS[p.k].s.join('').includes('.') ? 1 : 4;
-  const bagMap = layer(board, true), itemMap = layer(board, false), base = links(board).length;
+  const rots = !ITEMS[p.k].p && ITEMS[p.k].s.length === ITEMS[p.k].s[0].length && !ITEMS[p.k].s.join('').includes('.') ? 1 : 4;
+  const worth = b => links(b).length + aims(b).filter(a => a.first).length;
+  const bagMap = layer(board, true), itemMap = layer(board, false), base = isBag(p) ? 0 : worth(board);
   for (let r = 0; r < rots; r++) for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const q = { ...p, x, y, r }, c = check(board, q);
     if (!c.ok || c.hits.length) continue;
@@ -382,7 +450,7 @@ function bestSpot(board, p) {
       if (near.has(at)) v += isBag(p) ? 1 : .2; else if (!isBag(p) && !bagMap.has(at)) v += .2;
     }
     if (isBag(p) && !v) continue;
-    if (!isBag(p)) v += (links(board.concat(q)).length - base) * 4;
+    if (!isBag(p)) v += (worth(board.concat(q)) - base) * 4;
     if (!best || v > best.v) best = { v, p: q };
   }
   return best;
@@ -411,6 +479,8 @@ function opponent(seed, round, budget) {
           if (style.love.includes(e.k)) v *= 1.8;
           if (d.w) v *= arms < 2 ? 2.2 : tired > 1.15 ? .25 : 1;
           if (board.some(p => recipe(p.k, e.k))) v *= 1.8;
+          if (d.pay) v *= board.some(p => ITEMS[p.k].gives === d.pay[0]) ? 1.3 : .4;      // no use without its resource
+          else if (d.gives && board.some(p => (ITEMS[p.k].pay || [])[0] === d.gives)) v *= 1.5;
         }
         if (e.sale) v *= 1.4;
         v *= .7 + R() * .6;
@@ -434,5 +504,5 @@ function opponent(seed, round, budget) {
   return { board, style: style.n, hp: maxHp(round), look: Math.floor(R() * 3), hue: Math.floor(R() * 4), name: pick(R, ['Bristle', 'Old Moss', 'Nettle', 'Pip', 'Sorrel', 'Burdock', 'Tansy', 'Quill', 'Fennel', 'Madder']) };
 }
 
-root.Engine = { W, H, CHILL, MAX_CHILL, MAX_WINS, LIVES, DT, FATIGUE, ITEMS, RECIPES, rng, shape, isBag, cellsOf, layer, check, place, remove, riders, carry, links, merge, recipe, maxHp, income, sellPrice, rerollCost, rollShop, held, starter, battle, opponent, bestSpot };
+root.Engine = { W, H, CHILL, MAX_CHILL, MAX_WINS, LIVES, DT, FATIGUE, ITEMS, RECIPES, rng, shape, slots, aims, fits, isBag, cellsOf, layer, check, place, remove, riders, carry, links, merge, recipe, maxHp, income, sellPrice, rerollCost, rollShop, held, starter, battle, opponent, bestSpot };
 })(typeof module !== 'undefined' ? module.exports : window);

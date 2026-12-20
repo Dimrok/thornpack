@@ -44,6 +44,14 @@ button:disabled{opacity:.5}
 .pc.ghost{opacity:.18}
 .bagmode .item{opacity:.35}
 .mark{position:absolute;width:18px;height:18px;margin:-9px;border-radius:50%;pointer-events:none;display:grid;place-items:center;background:var(--gold);color:var(--ink);box-shadow:0 0 0 2px var(--ink);font:900 13px/1 system-ui}
+.mark.dia{background:#ff8ad8}
+/* Slots of the selected item: filled when they work, an outline when they are free. */
+.aim{position:absolute;width:1em;height:1em;transform:translate(-50%,-50%);pointer-events:none;line-height:0;color:var(--gold)}
+.aim.dia{color:#ff8ad8}.aim .ic{width:1em;height:1em;vertical-align:0;overflow:visible}
+.aim path{stroke:var(--ink);stroke-width:2;stroke-linejoin:round;paint-order:stroke}
+#marks .aim:not(.on) path{fill:#0d2e2b99;stroke:currentColor}
+#marks .aim.want{animation:want .6s infinite alternate}
+@keyframes want{to{opacity:.45}}
 .mark.merge{width:24px;height:24px;margin:-12px;background:var(--poppy);color:#fff;font-size:17px;animation:pulse 1s infinite alternate}
 /* A pair that must wait: gray, smaller and still. */
 .mark.merge.wait{width:20px;height:20px;margin:-10px;background:#8d979b;color:#2b1b22;font-size:15px;animation:none}
@@ -71,13 +79,13 @@ button:disabled{opacity:.5}
 
 .sheet{position:absolute;left:0;right:0;bottom:0;min-height:100%;z-index:5;border-radius:18px;background:var(--cream);color:var(--ink);padding:14px;display:flex;flex-direction:column;gap:8px;box-shadow:0 -6px 24px #0007}
 .sheet header,.box header{display:flex;gap:12px;align-items:center;padding-right:34px}.sheet h2,.box header h2{font-size:21px;line-height:1.1;font-weight:900}
-.pic{position:relative;flex:none;width:72px;height:72px;border-radius:12px;background:#f0cf98}.pic.r1{background:#a9dfe0}.pic.r2{background:#f5b3cf}.sheet .pic{cursor:grab}
+.pic{position:relative;flex:none;width:72px;height:72px;border-radius:12px;background:#f0cf98}.pic.wide{width:82px;height:82px}.pic.r1{background:#a9dfe0}.pic.r2{background:#f5b3cf}.sheet .pic{cursor:grab}
 .kind{font-size:14px;margin-top:3px;color:#6b4a3f}
 .fx{margin:0;display:grid;gap:4px}
 .fx div{display:grid;grid-template-columns:122px 1fr;border-radius:9px;overflow:hidden;background:#f9e4bd;--tab:#e6cfa4}
 .fx dt{background:var(--tab);padding:6px 8px;font-weight:800;font-size:13px;line-height:1.2;display:flex;align-items:center}
 .fx dd{margin:0;padding:6px 10px;font-size:15px;line-height:1.3;align-self:center}.fx dd b{font-weight:900}
-.fx .start{--tab:#a8dc9c}.fx .every{--tab:#9ad6e6}.fx .hit{--tab:#ffab97}.fx .touch{--tab:#ffd25e}.fx .once{--tab:#d9b8ee}
+.fx .start{--tab:#a8dc9c}.fx .every{--tab:#9ad6e6}.fx .hit{--tab:#ffab97}.fx .star{--tab:#ffd25e}.fx .dia{--tab:#ffb3e3}.fx dt{gap:5px}.fx .once{--tab:#d9b8ee}
 .next{display:flex;align-items:center;gap:8px;margin-top:6px;padding:6px 10px;border-radius:9px;background:var(--poppy);color:#2b0d08;font-size:15px;line-height:1.25}.next b{font-weight:900}.next.wait{background:#c3c7c4;color:var(--ink)}
 [hidden]{display:none!important}
 .box header{padding-right:0}.name{flex:1}
@@ -120,7 +128,9 @@ header button.mixer.mixer[aria-pressed=true]{background:var(--ink);box-shadow:0 
 .hp{position:relative;height:22px;border-radius:8px;background:var(--deep);overflow:hidden;font-weight:900;font-size:14px;line-height:22px;text-align:center}
 .hp i,.sta i{position:absolute;inset:0;transform-origin:left;background:#d93a26}.them .hp i,.them .sta i{transform-origin:right}
 .hp span{position:relative;text-shadow:0 1px 2px #000a}
-.sta{position:relative;height:7px;border-radius:4px;background:var(--deep);overflow:hidden}.sta i{background:#7fe0c8}
+.res{display:flex;align-items:center;gap:8px;height:18px}.them .res{flex-direction:row-reverse}.mana{min-width:2.5em;font-weight:900;font-size:15px;line-height:18px;white-space:nowrap}
+.lg .ic{filter:drop-shadow(0 0 .6px var(--ink)) drop-shadow(0 0 .6px var(--ink))}.lg.star{color:var(--gold)}.lg.dia{color:#ff8ad8}
+.sta{flex:1;position:relative;height:7px;border-radius:4px;background:var(--deep);overflow:hidden}.sta i{background:#7fe0c8}
 .chips{display:flex;flex-wrap:wrap;gap:2px 8px;height:22px;overflow:hidden;font-weight:800;font-size:14px}.them .chips{justify-content:flex-end}
 .fighter{position:absolute;bottom:6%;width:min(41%,190px);height:80%}
 .fighter .person{position:absolute;bottom:0;height:100%;width:100%;max-height:216px}
