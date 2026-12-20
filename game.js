@@ -49,10 +49,10 @@ const shopRng = fn => { const R = E.rng(S.rng), v = fn(R); S.rng = R.s; return v
 function newRun() {
   const seed = (Math.random() * 2 ** 31) | 0;
   S = { v: 1, seed, rng: seed, round: 1, wins: 0, lives: E.LIVES, gold: E.income(1), board: E.starter(), stash: [], shop: [], rolls: 0, nid: 10, phase: 'shop' };
-  S.shop = shopRng(R => E.rollShop(R, 1));
+  S.shop = shopRng(R => E.rollShop(R, 1, [], S.board));
   save();
 }
-const nextShop = () => shopRng(R => E.rollShop(R, S.round, S.shop));      // reserved items stay
+const nextShop = () => shopRng(R => E.rollShop(R, S.round, S.shop, S.board));      // reserved items stay, the rest leans toward the bag
 const foeSeed = () => Math.imul(S.seed ^ 0x9e3779b9, S.round * 2 + 1) | 0;
 function settle(won) {
   won ? S.wins++ : S.lives--;
@@ -91,6 +91,7 @@ const help = () => veil(`<h2>How to play</h2><ol>
   <li><b>Slots:</b> tap or drag an item to see the slots around it. They turn with the item.<br><span class="lg star">${ICON.star}</span> Star: a steady bonus while the right item is in the slot.<br><span class="lg dia">${ICON.dia}</span> Diamond: acts each time the item in the slot triggers.</li>
   <li><b>Mana:</b> ${ICON.mana} some items make Mana, others spend it. If there is not enough, a weapon strikes without its bonus and other items wait.</li>
   <li><b>Combine:</b> a red plus marks two touching items that combine after the battle. Tap ${ICON.mix} on an item to see what it can become. Each item combines once per battle. If pairs compete, the highest pair goes first, then the leftmost. A gray plus has to wait.</li>
+  <li><b>Shop:</b> the more you pack of Mana, Poison, Chill, Thorns, Luck, Might or Regen, the more often the shop offers items that go with it. Only the bag counts, not the stash.</li>
   <li><b>Reserve:</b> tap a shop item, then Reserve. It stays until you buy it or release it.</li>
   <li><b>Sell:</b> drag an item down onto the shop for half its price, at least 1 gold.</li>
   <li><b>Fight:</b> items act on their own. Weapons use stamina, so too many will slow you down.</li>

@@ -135,6 +135,21 @@ const ITEMS = {
 for (const k in ITEMS) ITEMS[k].k = k;
 // The resource an item makes, so opponents can match makers and spenders.
 for (const [st, ks] of Object.entries({ mana: ['dew', 'crystal', 'lily', 'moth', 'flask', 'hat', 'spell', 'aegis', 'starry'], luck: ['clover', 'carrot', 'truffle', 'moth', 'dandy'], thorns: ['sprig', 'cactus', 'hog', 'bramble', 'spiked'] })) for (const k of ks) ITEMS[k].gives = ITEMS[k].gives || st;
+// Every item that makes, spends or works with a resource. The shop leans toward the resources of your build.
+// Block, healing and stamina are left out, because they would stand for armor, food and weapons.
+const RES = {
+  mana: ['dew', 'crystal', 'lily', 'moth', 'flask', 'hat', 'wand', 'staff', 'rune', 'owl', 'orb', 'sack', 'spell', 'aegis', 'starry'],
+  poison: ['cap', 'whip', 'hive', 'vial', 'venom', 'spore'],
+  chill: ['mint', 'frost', 'snail', 'winter', 'icebolt'],
+  thorns: ['sprig', 'cactus', 'hog', 'burr', 'bramble', 'spiked'],
+  luck: ['clover', 'carrot', 'dandy', 'truffle', 'moth', 'magpie'],
+  might: ['pepper', 'truffle', 'owl', 'ember'],
+  regen: ['honey', 'truffle', 'owl', 'jam', 'elixir'],
+};
+for (const k in ITEMS) ITEMS[k].res = Object.keys(RES).filter(q => RES[q].includes(k));
+// Items that speed up plants or food. They work with a resource if the bag holds a plant or food that makes it.
+// Items that speed up weapons, pets or anything at all are left out, so those groups never pull the shop.
+const AIDS = ['mortar', 'sun', 'basket', 'honey'];
 
 const RECIPES = [['knife', 'cap', 'venom'], ['hatchet', 'stone', 'moon'], ['bow', 'pepper', 'ember'], ['buckler', 'sprig', 'bramble'], ['berry', 'honey', 'jam'],
   ['sickle', 'mint', 'winter'], ['pan', 'corn', 'popper'], ['xbow', 'frost', 'icebolt'], ['puff', 'cap', 'spore'], ['tonic', 'honey', 'elixir'], ['shell', 'cactus', 'spiked'],
@@ -285,12 +300,30 @@ const pool = (bag, r) => Object.keys(ITEMS).filter(k => k !== 'pack' && !!ITEMS[
 const POOL = { i: [pool(false, 0), pool(false, 1), pool(false, 2)], b: [pool(true, 0), pool(true, 1)] };
 // A reserved entry of the `old` shop keeps its slot, price and rotation.
 const held = e => !!e && !!e.held && !e.gone;
-function rollShop(R, round, old = []) {
+// How much likelier item k is in the shop, compared with others of its rarity. 1 means no change.
+// It counts the packed items that share a resource with k, and takes the best resource. Each one adds less than the one before.
+// One of the AIDS counts the items it would speed up.
+const LEAN = { max: .67, keep: .7 };      // +20%, +34%, +44%, +51%, ... never above +67%
+function lean(board, k) {
+  const help = AIDS.includes(k) && (ITEMS[k].star || ITEMS[k].inside), n = {};
+  for (const p of board) {
+    const d = ITEMS[p.k], aid = !!help && help.on({ d });
+    for (const q of d.res) if (aid || ITEMS[k].res.includes(q)) n[q] = (n[q] || 0) + 1;
+  }
+  return 1 + LEAN.max * (1 - LEAN.keep ** Math.max(0, ...Object.values(n)));
+}
+function draw(R, ks, board) {
+  const w = ks.map(k => lean(board, k));
+  let u = R() * w.reduce((a, b) => a + b, 0);
+  return ks.find((k, i) => (u -= w[i]) < 0) || ks[ks.length - 1];
+}
+// `board` is the bag of the shopper. The stash does not count.
+function rollShop(R, round, old = [], board = []) {
   const epic = Math.min(.16, Math.max(0, (round - 2) * .025)), rare = Math.min(.45, .14 + round * .04);
   return Array.from({ length: 5 }, (_, i) => {
     if (held(old[i])) return old[i];
     const u = R(), bag = R() < .17;
-    const k = bag ? pick(R, POOL.b[u < rare ? 1 : 0]) : pick(R, POOL.i[u < epic ? 2 : u < epic + rare ? 1 : 0]);
+    const k = draw(R, bag ? POOL.b[u < rare ? 1 : 0] : POOL.i[u < epic ? 2 : u < epic + rare ? 1 : 0], board);
     const sale = R() < .1;
     return { k, r: 0, price: sale ? Math.ceil(ITEMS[k].c / 2) : ITEMS[k].c, sale };
   });
@@ -462,7 +495,7 @@ function opponent(seed, round, budget) {
   for (let rd = 1; rd <= round; rd++) {
     if (rd > 1) board = merge(board).board;
     gold += income(rd) * power + board.filter(p => p.k === 'purse').length;
-    let shop = rollShop(R, rd), rolls = 0, sold = 0;
+    let shop = rollShop(R, rd, [], board), rolls = 0, sold = 0;
     for (let guard = 0; guard < 40; guard++) {
       const free = layer(board, true).size - layer(board, false).size;
       const tired = board.reduce((s, p) => { const d = ITEMS[p.k]; return s + (d.w ? d.w.sta / d.cd : 0); }, 0);
@@ -497,12 +530,12 @@ function opponent(seed, round, budget) {
         const weak = board.filter(p => !isBag(p) && ITEMS[p.k].r < 2).sort((p, q) => ITEMS[p.k].c - ITEMS[q.k].c)[0];
         if (weak) { board = board.filter(p => p !== weak); gold += sellPrice(weak.k); sold++; continue; }
       }
-      if (gold >= 4 && rolls < 6) { gold -= rerollCost(rolls++); shop = rollShop(R, rd); continue; }
+      if (gold >= 4 && rolls < 6) { gold -= rerollCost(rolls++); shop = rollShop(R, rd, [], board); continue; }
       break;
     }
   }
   return { board, style: style.n, hp: maxHp(round), look: Math.floor(R() * 3), hue: Math.floor(R() * 4), name: pick(R, ['Bristle', 'Old Moss', 'Nettle', 'Pip', 'Sorrel', 'Burdock', 'Tansy', 'Quill', 'Fennel', 'Madder']) };
 }
 
-root.Engine = { W, H, CHILL, MAX_CHILL, MAX_WINS, LIVES, DT, FATIGUE, ITEMS, RECIPES, rng, shape, slots, aims, fits, isBag, cellsOf, layer, check, place, remove, riders, carry, links, merge, recipe, maxHp, income, sellPrice, rerollCost, rollShop, held, starter, battle, opponent, bestSpot };
+root.Engine = { W, H, CHILL, MAX_CHILL, MAX_WINS, LIVES, DT, FATIGUE, ITEMS, RECIPES, rng, shape, slots, aims, fits, isBag, cellsOf, layer, check, place, remove, riders, carry, links, merge, recipe, maxHp, income, sellPrice, rerollCost, rollShop, lean, LEAN, RES, held, starter, battle, opponent, bestSpot };
 })(typeof module !== 'undefined' ? module.exports : window);

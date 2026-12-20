@@ -71,6 +71,23 @@ const run = (a, b, seed) => { const B = E.battle(a, b, seed); let n = 0; while (
   const s2 = E.rollShop(R, 4, s1);
   assert(s2.length === 5 && s2[1] === s1[1] && s2[3] !== s1[3] && !s2[3].gone && !s2[3].held && s2[0] !== s1[0], 'reserve');
   for (const k in E.ITEMS) if (k !== 'pack') assert(E.sellPrice(k) >= 1 && E.sellPrice(k) <= Math.ceil(E.ITEMS[k].c / 2), k + ': sells for at least 1, never at a profit');
+  // The shop leans toward the resources in the bag. Weapons, armor and pets do not pull it.
+  const of = (...ks) => ks.map(k => ({ k })), pull = (ks, k) => E.lean(of(...ks), k);
+  for (const k in E.ITEMS) { assert.equal(pull([], k), 1); assert.equal(pull(['hatchet', 'bow', 'knife', 'buckler', 'vest', 'bird', 'shell', 'cabbage'], k), 1, k + ': a group of items is not a resource'); }
+  const up = [0, 1, 2, 3, 4, 5].map(n => pull(Array(n).fill('cap'), 'vial')), gain = up.slice(1).map((v, i) => v - up[i]);
+  assert(gain.every((g, i) => g > 0 && (!i || g < gain[i - 1])) && up[5] < 1 + E.LEAN.max, 'each item adds less than the one before');
+  assert(pull(['crystal'], 'wand') > 1 && pull(['wand'], 'crystal') > 1 && pull(['dew'], 'sack') > 1, 'makers, spenders and helpers pull each other');
+  assert(pull(['cap'], 'mortar') > 1 && pull(['vial'], 'mortar') === 1 && pull(['mortar'], 'cap') === 1, 'the mortar follows the plants it speeds up');
+  assert(pull(['venom'], 'cap') > 1, 'combined items count');
+  for (const k in E.ITEMS) {      // a resource on the card puts the item in the list, unless the item only protects from it
+    const d = E.ITEMS[k], said = [...JSON.stringify(d.t).matchAll(/(?:gain|inflict|spend|and|,) \d+ (mana|poison|chill|thorns|luck|might|regen)/gi)].map(m => m[1].toLowerCase());
+    if (k !== 'tonic') for (const q of said) assert(d.res.includes(q), `${k}: ${q}`);
+    if (d.pay) assert(d.res.includes(d.pay[0]), k);
+  }
+  const tally = b => { const R = E.rng(8), n = { bag: 0, r0: 0, r1: 0, r2: 0, hit: 0 }; for (let i = 0; i < 20000; i++) for (const e of E.rollShop(R, 7, [], b)) { const d = E.ITEMS[e.k]; d.bag ? n.bag++ : n['r' + d.r]++; if (d.res.includes('poison')) n.hit++; } return n; };
+  const flat = tally([]), tilt = tally(of('cap', 'cap', 'vial'));
+  for (const q of ['bag', 'r0', 'r1', 'r2']) assert.equal(tilt[q], flat[q], 'the lean never changes rarity or the number of bags');
+  assert(tilt.hit > flat.hit * 1.2 && tilt.hit < flat.hit * 1.6, 'a slight lean');
   // Every effect has a line on the card, and every line has an effect.
   for (const k in E.ITEMS) { const d = E.ITEMS[k]; for (const [hook, line] of [['start', 'start'], ['act', 'act'], ['hit', 'hit'], ['guard', 'guard'], ['low', 'low'], ['thirst', 'thirst'], ['ward', 'ward'], ['dry', 'dry'], ['star', 'star'], ['dia', 'dia'], ['inside', 'inside']]) assert(!d[hook] === !d.t[line], `${k}: ${hook} and its text`); }
   // Patterns: they draw the real shape, hold a slot for each effect, and never cover the item itself.
